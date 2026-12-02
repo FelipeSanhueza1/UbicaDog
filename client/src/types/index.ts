@@ -97,7 +97,7 @@ export interface Sighting {
 
 export interface RadarWaveAlert {
   id: string;
-  type: 'lost_pet' | 'sighting' | 'admin_broadcast';
+  type: 'lost_pet' | 'sighting' | 'admin_broadcast' | 'perimeter_escape';
   title: string;
   message: string;
   latitude: number;

@@ -1,10 +1,13 @@
 import { Request, Response } from 'express';
 import { prisma } from '../services/prisma.js';
-import { mapPet } from '../services/dbMappers.js';
+import { mapPet, mapSighting } from '../services/dbMappers.js';
 import { AuthenticatedRequest } from '../middleware/auth.js';
 import { Species, PetSize } from '../types/index.js';
-import { calculateEstimatedRadius, isValidCoordinates } from '../services/geoService.js';
+import { calculateDistanceMeters, calculateEstimatedRadius, isValidCoordinates } from '../services/geoService.js';
 import { broadcastRadarWave } from '../services/socketService.js';
+import { sendPushByProximity, sendPushToUsers } from '../services/pushService.js';
+
+export const SAFE_HOME_PERIMETER_METERS = 150;
 
 export async function getMyPets(req: AuthenticatedRequest, res: Response) {
   if (!req.user) return res.status(401).json({ code: 'UNAUTHORIZED', error: 'No autenticado.' });
@@ -198,6 +201,22 @@ export async function toggleLostStatus(req: AuthenticatedRequest, res: Response)
           rewardAmount: pet.rewardAmount,
         },
       });
+
+      // Fire background Web Push alert to nearby community devices
+      void sendPushByProximity(
+        pet.homeLatitude,
+        pet.homeLongitude,
+        radiusData.radiusMeters + 2000,
+        {
+          title: `🚨 ¡${pet.name} se extravió cerca de ti!`,
+          body: `${pet.breed} visto por última vez en ${pet.homeAddress}. Revisa el mapa en vivo.`,
+          url: `/p/${pet.id}`,
+          tag: `lost-${pet.id}`,
+          urgent: true,
+          type: 'lost_pet',
+        },
+        [pet.ownerId]
+      );
 
       return res.json({
         message: `¡Alerta de búsqueda activada para ${pet.name}! Se ha generado la onda de alerta y notificado a los vecinos.`,
@@ -395,5 +414,176 @@ export async function purchasePetPlate(req: AuthenticatedRequest, res: Response)
   } catch (error) {
     console.error('purchasePetPlate error:', error);
     return res.status(500).json({ code: 'INTERNAL_ERROR', error: 'Error al procesar activación de placa.' });
+  }
+}
+
+/**
+ * Public QR Scan Geofence & Location Alert:
+ * Triggered when someone scans a pet's physical QR collar tag and shares GPS coordinates.
+ * Automatically checks if the pet is outside its 150m safe home perimeter and sends immediate Push + Socket alerts.
+ */
+export async function reportPublicQrScanLocation(req: Request, res: Response) {
+  try {
+    const petId = String(req.params.petId);
+    const { latitude, longitude, address } = req.body;
+
+    if (latitude === undefined || longitude === undefined) {
+      return res.status(400).json({
+        code: 'MISSING_FIELDS',
+        error: 'Coordenadas GPS requeridas para enviar alerta de ubicación.',
+      });
+    }
+
+    const latNum = Number(latitude);
+    const lngNum = Number(longitude);
+    if (!isValidCoordinates(latNum, lngNum)) {
+      return res.status(400).json({
+        code: 'INVALID_COORDINATES',
+        error: 'Coordenadas GPS fuera de rango válido.',
+      });
+    }
+
+    const petRow = await prisma.pet.findUnique({
+      where: { id: petId },
+      include: { owner: true },
+    });
+
+    if (!petRow) {
+      return res.status(404).json({
+        code: 'NOT_FOUND',
+        error: 'Mascota no encontrada en el registro de UbicaDog.',
+      });
+    }
+
+    const distanceFromHomeMeters = calculateDistanceMeters(
+      petRow.homeLatitude,
+      petRow.homeLongitude,
+      latNum,
+      lngNum
+    );
+
+    const isProtected = Boolean(
+      petRow.hasPurchasedPlate ||
+        (petRow.owner?.subscriptionTier && petRow.owner.subscriptionTier !== 'free') ||
+        petRow.owner?.role === 'admin'
+    );
+
+    const escapedSafePerimeter = isProtected && distanceFromHomeMeters > SAFE_HOME_PERIMETER_METERS;
+    const formattedDistance =
+      distanceFromHomeMeters >= 1000
+        ? `${(distanceFromHomeMeters / 1000).toFixed(1)} km`
+        : `${distanceFromHomeMeters} m`;
+
+    const scanAddress =
+      address || `Escaneo de Placa QR (${latNum.toFixed(4)}, ${lngNum.toFixed(4)})`;
+
+    const [, createdSightingRow] = await prisma.$transaction([
+      prisma.pet.update({
+        where: { id: petRow.id },
+        data: {
+          lastSeenLatitude: latNum,
+          lastSeenLongitude: lngNum,
+        },
+      }),
+      prisma.sighting.create({
+        data: {
+          id: `sight_qr_${Date.now()}`,
+          reporterName: 'Escaneo Placa QR',
+          species: petRow.species,
+          breed: petRow.breed,
+          collarStatus: 'with_collar',
+          condition: escapedSafePerimeter ? 'wandering' : 'healthy',
+          photoUrl: petRow.photoUrl,
+          latitude: latNum,
+          longitude: lngNum,
+          address: scanAddress,
+          seenAt: new Date(),
+          notes: escapedSafePerimeter
+            ? `🚨 ALERTA DE PERÍMETRO: Placa QR de ${petRow.name} escaneada a ${formattedDistance} de su hogar (fuera del perímetro seguro de ${SAFE_HOME_PERIMETER_METERS}m).`
+            : `Placa QR de ${petRow.name} escaneada a ${formattedDistance} de su hogar.`,
+          contactPhone: petRow.owner?.phone || null,
+          status: 'active',
+        },
+      }),
+    ]);
+
+    const sighting = mapSighting(createdSightingRow);
+
+    if (escapedSafePerimeter) {
+      broadcastRadarWave({
+        type: 'perimeter_escape',
+        title: `🚨 ¡${petRow.name.toUpperCase()} SALIÓ DEL PERÍMETRO SEGURO!`,
+        message: `Escanearon la placa QR de ${petRow.name} a ${formattedDistance} de casa (límite ${SAFE_HOME_PERIMETER_METERS}m).`,
+        latitude: latNum,
+        longitude: lngNum,
+        radiusMeters: Math.max(1000, distanceFromHomeMeters),
+        data: {
+          ...sighting,
+          petId: petRow.id,
+          petName: petRow.name,
+          distanceFromHomeMeters,
+          safePerimeterMeters: SAFE_HOME_PERIMETER_METERS,
+        },
+      });
+
+      void sendPushToUsers([petRow.ownerId], {
+        title: `🚨 ¡ALERTA DE FUGA: ${petRow.name}!`,
+        body: `Alguien escaneó su placa QR a ${formattedDistance} de tu hogar (fuera del perímetro de ${SAFE_HOME_PERIMETER_METERS}m). Toca para ver en el mapa.`,
+        url: '/',
+        tag: `escape-${petRow.id}`,
+        urgent: true,
+        type: 'perimeter_escape',
+      });
+
+      void sendPushByProximity(
+        latNum,
+        lngNum,
+        2000,
+        {
+          title: `🐾 Mascota con placa detectada cerca (${formattedDistance} de su casa)`,
+          body: `${petRow.name} (${petRow.breed}) fue reportado fuera de su perímetro seguro en ${scanAddress}.`,
+          url: '/',
+          tag: `escape-near-${petRow.id}`,
+          urgent: true,
+          type: 'perimeter_escape',
+        },
+        [petRow.ownerId]
+      );
+    } else {
+      broadcastRadarWave({
+        type: 'sighting',
+        title: `📍 Placa QR escaneada: ${petRow.name}`,
+        message: `Ubicación enviada desde ${scanAddress} (a ${formattedDistance} del hogar).`,
+        latitude: latNum,
+        longitude: lngNum,
+        radiusMeters: 800,
+        data: sighting,
+      });
+
+      void sendPushToUsers([petRow.ownerId], {
+        title: `📍 Escanearon la placa QR de ${petRow.name}`,
+        body: `Ubicación detectada a ${formattedDistance} de tu hogar (${scanAddress}).`,
+        url: '/',
+        tag: `scan-${petRow.id}`,
+        urgent: false,
+        type: 'sighting',
+      });
+    }
+
+    return res.status(201).json({
+      message: escapedSafePerimeter
+        ? `¡Alerta de fuga activada! ${petRow.name} se encuentra a ${formattedDistance} de su hogar (fuera de su perímetro de ${SAFE_HOME_PERIMETER_METERS}m). Se notificó al dueño.`
+        : `¡Ubicación enviada al dueño! ${petRow.name} fue ubicado a ${formattedDistance} de su hogar.`,
+      escapedSafePerimeter,
+      distanceFromHomeMeters,
+      safePerimeterMeters: SAFE_HOME_PERIMETER_METERS,
+      sighting,
+    });
+  } catch (error) {
+    console.error('reportPublicQrScanLocation error:', error);
+    return res.status(500).json({
+      code: 'INTERNAL_ERROR',
+      error: 'Error al registrar alerta de escaneo QR.',
+    });
   }
 }

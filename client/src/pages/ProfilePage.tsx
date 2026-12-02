@@ -34,11 +34,17 @@ import {
   AdminPanelSettings as AdminIcon,
   Pets as PetsIcon,
   Star as StarIcon,
+  NotificationsActive as PushIcon,
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { compressImage } from '../utils/imageCompressor';
 import { getUserCoordinates, reverseGeocode } from '../services/geoService';
+import {
+  subscribeToWebPush,
+  sendTestPushNotification,
+  getNotificationPermission,
+} from '../services/notificationService';
 
 export const ProfilePage: React.FC = () => {
   const { user, updateProfile } = useAuth();
@@ -63,8 +69,37 @@ export const ProfilePage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [locatingGps, setLocatingGps] = useState(false);
   const [compressingPhoto, setCompressingPhoto] = useState(false);
+  const [pushLoading, setPushLoading] = useState(false);
+  const [pushStatus, setPushStatus] = useState<{ severity: 'success' | 'warning' | 'error'; text: string } | null>(null);
+  const [pushPermission, setPushPermission] = useState<NotificationPermission>(getNotificationPermission());
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const handleEnableBackgroundPush = async () => {
+    setPushLoading(true);
+    setPushStatus(null);
+    const res = await subscribeToWebPush({
+      lat: homeLatitude,
+      lng: homeLongitude,
+    });
+    setPushPermission(getNotificationPermission());
+    setPushStatus({
+      severity: res.ok ? 'success' : 'warning',
+      text: res.message,
+    });
+    setPushLoading(false);
+  };
+
+  const handleTestBackgroundPush = async () => {
+    setPushLoading(true);
+    setPushStatus(null);
+    const res = await sendTestPushNotification();
+    setPushStatus({
+      severity: res.ok ? 'success' : 'warning',
+      text: res.message,
+    });
+    setPushLoading(false);
+  };
 
   // Sync state if user changes
   useEffect(() => {
@@ -465,6 +500,61 @@ export const ProfilePage: React.FC = () => {
                   </Grid>
                 </AccordionDetails>
               </Accordion>
+            </Paper>
+
+            {/* Web Push Background Notifications Card */}
+            <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, borderRadius: 3, mb: 3 }}>
+              <Box display="flex" alignItems="center" justifyContent="space-between" gap={1.5} flexWrap="wrap" mb={1}>
+                <Box display="flex" alignItems="center" gap={1.2}>
+                  <PushIcon color="primary" />
+                  <Typography variant="subtitle1" fontWeight="800">
+                    Alertas Push en Segundo Plano
+                  </Typography>
+                </Box>
+                <Chip
+                  label={
+                    pushPermission === 'granted'
+                      ? 'Activadas en este navegador'
+                      : pushPermission === 'denied'
+                      ? 'Bloqueadas en navegador'
+                      : 'Pendiente de activar'
+                  }
+                  color={pushPermission === 'granted' ? 'success' : pushPermission === 'denied' ? 'error' : 'default'}
+                  size="small"
+                  sx={{ fontWeight: 700 }}
+                />
+              </Box>
+              <Typography variant="caption" color="text.secondary" display="block" mb={2}>
+                Recibe avisos en tu celular o computador incluso con la pestaña cerrada si escanean la placa QR de tu mascota fuera del perímetro seguro (150m) o reportan un avistamiento cerca de tu hogar.
+              </Typography>
+
+              {pushStatus && (
+                <Alert severity={pushStatus.severity} sx={{ mb: 2, borderRadius: 2 }}>
+                  {pushStatus.text}
+                </Alert>
+              )}
+
+              <Box display="flex" gap={1.5} flexWrap="wrap">
+                <Button
+                  variant="contained"
+                  color="primary"
+                  startIcon={pushLoading ? <CircularProgress size={16} color="inherit" /> : <PushIcon />}
+                  onClick={handleEnableBackgroundPush}
+                  disabled={pushLoading}
+                  sx={{ minHeight: 44, fontWeight: 700 }}
+                >
+                  {pushPermission === 'granted' ? 'Sincronizar Este Dispositivo' : 'Activar Alertas Push'}
+                </Button>
+                <Button
+                  variant="outlined"
+                  color="secondary"
+                  onClick={handleTestBackgroundPush}
+                  disabled={pushLoading}
+                  sx={{ minHeight: 44, fontWeight: 700 }}
+                >
+                  Enviar Alerta de Prueba
+                </Button>
+              </Box>
             </Paper>
 
             {/* Submit Action Button */}

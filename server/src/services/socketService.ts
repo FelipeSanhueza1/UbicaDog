@@ -19,7 +19,7 @@ export function initSocketService(io: SocketIOServer) {
 }
 
 export function broadcastRadarWave(payload: {
-  type: 'lost_pet' | 'sighting' | 'admin_broadcast';
+  type: 'lost_pet' | 'sighting' | 'admin_broadcast' | 'perimeter_escape';
   title: string;
   message: string;
   latitude: number;

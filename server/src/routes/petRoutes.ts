@@ -7,6 +7,7 @@ import {
   getPublicPetProfile,
   getPetPrintablePass,
   purchasePetPlate,
+  reportPublicQrScanLocation,
 } from '../controllers/petController.js';
 import { requireAuth } from '../middleware/auth.js';
 
@@ -19,5 +20,6 @@ router.get('/:petId/qr-pass', requireAuth, getPetPrintablePass);
 router.post('/:petId/purchase-plate', requireAuth, purchasePetPlate);
 router.get('/radar-active', getLostPetsRadar);
 router.get('/public/:petId', getPublicPetProfile);
+router.post('/public/:petId/scan-alert', reportPublicQrScanLocation);
 
 export default router;

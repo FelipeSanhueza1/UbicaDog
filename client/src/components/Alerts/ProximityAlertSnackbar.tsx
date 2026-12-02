@@ -12,9 +12,10 @@ import {
 import { NotificationsActive as AlertIcon, Notifications as PushIcon } from '@mui/icons-material';
 import { socket } from '../../services/socket';
 import { RadarWaveAlert } from '../../types';
+import { useAuth } from '../../context/AuthContext';
 import {
   showBrowserNotification,
-  requestNotificationPermission,
+  subscribeToWebPush,
   getNotificationPermission,
 } from '../../services/notificationService';
 
@@ -23,13 +24,17 @@ function SlideTransition(props: SlideProps) {
 }
 
 export const ProximityAlertSnackbar: React.FC = () => {
+  const { user } = useAuth();
   const [currentAlert, setCurrentAlert] = useState<RadarWaveAlert | null>(null);
   const [open, setOpen] = useState(false);
   const [permission, setPermission] = useState<NotificationPermission>(getNotificationPermission());
 
   const handleEnablePush = async () => {
-    const granted = await requestNotificationPermission();
-    setPermission(granted ? 'granted' : 'denied');
+    const result = await subscribeToWebPush({
+      lat: user?.homeLatitude,
+      lng: user?.homeLongitude,
+    });
+    setPermission(result.ok ? 'granted' : getNotificationPermission());
   };
 
   const playChime = () => {
@@ -46,7 +51,7 @@ export const ProximityAlertSnackbar: React.FC = () => {
       gain.connect(audioCtx.destination);
       osc.start();
       osc.stop(audioCtx.currentTime + 0.5);
-    } catch (e) {
+    } catch {
       // Audio autoplay policy fallback
     }
   };
@@ -67,7 +72,7 @@ export const ProximityAlertSnackbar: React.FC = () => {
       setCurrentAlert(alertData);
       setOpen(true);
       playChime();
-      showBrowserNotification(alertData.title, {
+      void showBrowserNotification(alertData.title, {
         body: alertData.message,
         onClickUrl: '/',
       });
@@ -88,7 +93,7 @@ export const ProximityAlertSnackbar: React.FC = () => {
       setCurrentAlert(alertData);
       setOpen(true);
       playChime();
-      showBrowserNotification(alertData.title, {
+      void showBrowserNotification(alertData.title, {
         body: alertData.message,
         onClickUrl: '/',
       });
@@ -106,6 +111,8 @@ export const ProximityAlertSnackbar: React.FC = () => {
 
   if (!currentAlert) return null;
 
+  const isUrgent = currentAlert.type === 'lost_pet' || currentAlert.type === 'perimeter_escape';
+
   return (
     <Snackbar
       open={open}
@@ -116,7 +123,7 @@ export const ProximityAlertSnackbar: React.FC = () => {
       sx={{ top: { xs: 70, sm: 80 } }}
     >
       <Alert
-        severity={currentAlert.type === 'lost_pet' ? 'error' : 'warning'}
+        severity={isUrgent ? 'error' : 'warning'}
         variant="filled"
         icon={<AlertIcon fontSize="inherit" />}
         onClose={handleClose}
@@ -142,6 +149,7 @@ export const ProximityAlertSnackbar: React.FC = () => {
               sx={{
                 bgcolor: 'rgba(255,255,255,0.2)',
                 fontWeight: 700,
+                minHeight: 44,
                 '&:hover': { bgcolor: 'rgba(255,255,255,0.3)' },
               }}
             >
@@ -153,7 +161,7 @@ export const ProximityAlertSnackbar: React.FC = () => {
             color="inherit"
             variant="outlined"
             onClick={handleClose}
-            sx={{ borderColor: 'rgba(255,255,255,0.6)' }}
+            sx={{ borderColor: 'rgba(255,255,255,0.6)', minHeight: 44 }}
           >
             Entendido
           </Button>

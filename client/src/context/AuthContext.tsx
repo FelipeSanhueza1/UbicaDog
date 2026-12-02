@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { User } from '../types';
 import { api } from '../services/api';
+import { syncExistingPushSubscription } from '../services/notificationService';
 
 interface AuthContextType {
   user: User | null;
@@ -43,6 +44,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const res = await api.get('/auth/me');
       setUser(res.data.user);
+      void syncExistingPushSubscription({
+        lat: res.data.user?.homeLatitude,
+        lng: res.data.user?.homeLongitude,
+      });
     } catch (err) {
       localStorage.removeItem('ubicadog_token');
       setUser(null);
@@ -59,6 +64,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const res = await api.post('/auth/login', { email, password, recaptchaToken });
     localStorage.setItem('ubicadog_token', res.data.token);
     setUser(res.data.user);
+    void syncExistingPushSubscription({
+      lat: res.data.user?.homeLatitude,
+      lng: res.data.user?.homeLongitude,
+    });
     return res.data.user;
   };
 
@@ -102,6 +111,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem('ubicadog_token', res.data.token);
     }
     setUser(res.data.user);
+    void syncExistingPushSubscription({
+      lat: res.data.user?.homeLatitude,
+      lng: res.data.user?.homeLongitude,
+    });
     return res.data.user;
   };
 

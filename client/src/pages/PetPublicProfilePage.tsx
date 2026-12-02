@@ -22,6 +22,7 @@ import {
   Share as ShareIcon,
 } from '@mui/icons-material';
 import { api } from '../services/api';
+import { reverseGeocode } from '../services/geoService';
 
 export const PetPublicProfilePage: React.FC = () => {
   const { petId } = useParams<{ petId: string }>();
@@ -29,6 +30,7 @@ export const PetPublicProfilePage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [gpsSent, setGpsSent] = useState(false);
   const [gpsSending, setGpsSending] = useState(false);
+  const [gpsStatusMsg, setGpsStatusMsg] = useState<{ severity: 'success' | 'warning' | 'error'; text: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -47,37 +49,40 @@ export const PetPublicProfilePage: React.FC = () => {
 
   const handleSendGPSLocation = () => {
     if (!navigator.geolocation) {
-      alert('Tu navegador no soporta geolocalización.');
+      setGpsStatusMsg({ severity: 'error', text: 'Tu navegador no soporta geolocalización.' });
       return;
     }
 
     setGpsSending(true);
+    setGpsStatusMsg(null);
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
         try {
-          // Post automatic street sighting connected to this pet
-          await api.post('/sightings', {
-            species: pet.species,
-            collarStatus: 'with_collar',
-            condition: 'wandering',
-            breed: pet.breed,
-            photoUrl: pet.photoUrl,
+          const streetAddress = await reverseGeocode(pos.coords.latitude, pos.coords.longitude);
+          const res = await api.post(`/pets/public/${pet.id}/scan-alert`, {
             latitude: pos.coords.latitude,
             longitude: pos.coords.longitude,
-            address: `Escaneo de Placa QR (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`,
-            seenAt: new Date().toISOString(),
-            notes: `¡El transeúnte escaneó la placa QR en la calle y envió su ubicación en vivo!`,
-            contactPhone: pet.ownerPhone,
+            address: streetAddress,
           });
           setGpsSent(true);
-        } catch (e) {
-          console.error(e);
+          setGpsStatusMsg({
+            severity: res.data?.escapedSafePerimeter ? 'warning' : 'success',
+            text: res.data?.message || '¡Ubicación enviada al dueño!',
+          });
+        } catch (err: any) {
+          setGpsStatusMsg({
+            severity: 'error',
+            text: err?.response?.data?.error || 'No pudimos enviar la ubicación. Intenta nuevamente.',
+          });
         } finally {
           setGpsSending(false);
         }
       },
       () => {
-        alert('Por favor autoriza el permiso de GPS para compartir la ubicación exacta al dueño.');
+        setGpsStatusMsg({
+          severity: 'warning',
+          text: 'Por favor autoriza el permiso de GPS para compartir la ubicación exacta al dueño.',
+        });
         setGpsSending(false);
       }
     );
@@ -187,10 +192,16 @@ export const PetPublicProfilePage: React.FC = () => {
               startIcon={gpsSending ? <CircularProgress size={20} /> : <GpsIcon />}
               onClick={handleSendGPSLocation}
               disabled={gpsSent || gpsSending}
-              sx={{ py: 1.3, fontWeight: 800, borderRadius: 2 }}
+              sx={{ py: 1.3, minHeight: 44, fontWeight: 800, borderRadius: 2 }}
             >
               {gpsSent ? '✅ ¡Ubicación enviada al dueño!' : '📍 Enviar mi Ubicación GPS al Dueño'}
             </Button>
+
+            {gpsStatusMsg && (
+              <Alert severity={gpsStatusMsg.severity} sx={{ borderRadius: 2 }}>
+                {gpsStatusMsg.text}
+              </Alert>
+            )}
 
             <Button
               fullWidth

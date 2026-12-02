@@ -14,12 +14,14 @@ import adminRoutes from './routes/adminRoutes.js';
 import veterinaryRoutes from './routes/veterinaryRoutes.js';
 import storeRoutes from './routes/storeRoutes.js';
 import subscriptionRoutes from './routes/subscriptionRoutes.js';
+import notificationRoutes from './routes/notificationRoutes.js';
 
 import { authMiddleware } from './middleware/auth.js';
 import { initSocketService } from './services/socketService.js';
 import { handleStripeWebhook } from './controllers/stripeController.js';
 import { checkDatabaseHealth, prisma } from './services/prisma.js';
 import { ensureSeedData } from './services/seed.js';
+import { initWebPush } from './services/pushService.js';
 
 const app = express();
 const server = http.createServer(app);
@@ -54,6 +56,7 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/veterinaries', veterinaryRoutes);
 app.use('/api/stores', storeRoutes);
 app.use('/api/subscriptions', subscriptionRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 app.get('/api/health', async (req, res) => {
   const dbHealthy = await checkDatabaseHealth();
@@ -74,6 +77,7 @@ async function bootstrapDatabase() {
   try {
     await prisma.$connect();
     await ensureSeedData();
+    await initWebPush();
     console.log('🗄️  [Database] PostgreSQL conectado y esquema sincronizado vía Prisma.');
   } catch (err) {
     console.error('❌ [Database] No se pudo conectar a PostgreSQL:', err);

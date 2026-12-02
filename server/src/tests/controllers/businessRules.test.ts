@@ -85,7 +85,7 @@ describe('Business Rules & Domain Invariants', () => {
     });
   });
 
-  describe('Physical Security Domain Invariants (QR Collar Pass Monetization)', () => {
+  describe('Physical Security Domain Invariants (QR Collar Pass & 150m Safe Perimeter)', () => {
     it('should restrict official high-resolution printable pass to paid subscribers, plate buyers or admins', () => {
       const canDownloadPrintablePass = (tier: string, role: string, hasPurchasedPlate = false) => {
         return Boolean((tier && tier !== 'free') || role === 'admin' || hasPurchasedPlate);
@@ -96,6 +96,20 @@ describe('Business Rules & Domain Invariants', () => {
       expect(canDownloadPrintablePass('pro_owner', 'user')).toBe(true);
       expect(canDownloadPrintablePass('store_premium', 'user')).toBe(true);
       expect(canDownloadPrintablePass('free', 'admin')).toBe(true);
+    });
+
+    it('should detect safe home perimeter (150m) breaches accurately using Haversine distance', () => {
+      const SAFE_RADIUS = 150;
+      const homeLat = -33.4372;
+      const homeLng = -70.627;
+
+      // ~45 meters north of home -> inside safe perimeter
+      const insideDist = calculateDistanceMeters(homeLat, homeLng, homeLat + 0.0004, homeLng);
+      expect(insideDist).toBeLessThanOrEqual(SAFE_RADIUS);
+
+      // ~445 meters north of home -> outside safe perimeter
+      const outsideDist = calculateDistanceMeters(homeLat, homeLng, homeLat + 0.004, homeLng);
+      expect(outsideDist).toBeGreaterThan(SAFE_RADIUS);
     });
   });
 });

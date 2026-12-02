@@ -5,6 +5,7 @@ import { isValidCoordinates } from '../services/geoService.js';
 import { AuthenticatedRequest } from '../middleware/auth.js';
 import { Species, CollarStatus, AnimalCondition } from '../types/index.js';
 import { broadcastRadarWave } from '../services/socketService.js';
+import { sendPushByProximity } from '../services/pushService.js';
 
 export async function getAllSightings(req: Request, res: Response) {
   try {
@@ -104,6 +105,22 @@ export async function createSighting(req: AuthenticatedRequest, res: Response) {
       radiusMeters: 1000,
       data: newSighting,
     });
+
+    // Notify nearby subscribed neighbors via Web Push (non-blocking)
+    void sendPushByProximity(
+      newSighting.latitude,
+      newSighting.longitude,
+      3000,
+      {
+        title: `🐾 Nuevo avistamiento cerca de tu zona`,
+        body: `${newSighting.species === 'dog' ? 'Perro' : newSighting.species === 'cat' ? 'Gato' : 'Mascota'} visto en ${newSighting.address || 'tu sector'}.`,
+        url: '/',
+        tag: `sighting-${newSighting.id}`,
+        urgent: newSighting.collarStatus === 'with_collar',
+        type: 'sighting',
+      },
+      req.user?.id ? [req.user.id] : []
+    );
 
     return res.status(201).json({
       message: 'Avistamiento reportado con éxito y difundido en la red.',
