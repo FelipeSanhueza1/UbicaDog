@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   Box,
   Paper,
@@ -6,9 +6,6 @@ import {
   Chip,
   Stack,
   Button,
-  FormControlLabel,
-  Switch,
-  Divider,
   IconButton,
   Collapse,
   TextField,
@@ -22,58 +19,58 @@ import {
 import {
   AddLocationAlt as ReportIcon,
   Warning as WarningIcon,
-  LocalHospital as VetIcon,
-  Store as StoreIcon,
   ExpandMore as ExpandMoreIcon,
   ExpandLess as ExpandLessIcon,
   Search as SearchIcon,
   Close as ClearIcon,
   Security as SecurityIcon,
+  LocationOn as PinIcon,
 } from '@mui/icons-material';
 import { UbicaMap } from '../components/Map/UbicaMap';
 import { api } from '../services/api';
 import { socket } from '../services/socket';
 import { searchPlaces, GeocodedPlace, calculateDistanceKm } from '../services/geoService';
 import { useAuth } from '../context/AuthContext';
-import { Sighting, LostRadarPet, Veterinary, PetStore, Pet } from '../types';
+import { Sighting, LostRadarPet, Pet } from '../types';
 
 interface MapPageProps {
   onOpenQuickReport: () => void;
   lastReportedSighting?: Sighting | null;
+  onActiveCoordsChange?: (coords: { lat: number; lng: number }) => void;
 }
 
-export const MapPage: React.FC<MapPageProps> = ({ onOpenQuickReport, lastReportedSighting }) => {
+export const MapPage: React.FC<MapPageProps> = ({
+  onOpenQuickReport,
+  lastReportedSighting,
+  onActiveCoordsChange,
+}) => {
   const { user } = useAuth();
   const [sightings, setSightings] = useState<Sighting[]>([]);
   const [lostPets, setLostPets] = useState<LostRadarPet[]>([]);
-  const [veterinaries, setVeterinaries] = useState<Veterinary[]>([]);
-  const [stores, setStores] = useState<PetStore[]>([]);
   const [myPets, setMyPets] = useState<Pet[]>([]);
 
-  const [showVets, setShowVets] = useState(true);
-  const [showStores, setShowStores] = useState(true);
-  const [showOnlyEmergency, setShowOnlyEmergency] = useState(false);
-
   const [speciesFilter, setSpeciesFilter] = useState<'all' | 'dog' | 'cat' | 'other'>('all');
-  const [collarFilter, setCollarFilter] = useState<'all' | 'with_collar' | 'no_collar'>('all');
-  const [radarRadiusKm, setRadarRadiusKm] = useState<number | null>(null);
+  const [collarFilter] = useState<'all' | 'with_collar' | 'no_collar'>('all');
+  const [radarRadiusKm, setRadarRadiusKm] = useState<number | null>(15);
   const [currentUserCoords, setCurrentUserCoords] = useState<{ lat: number; lng: number } | null>(
     user?.homeLatitude && user?.homeLongitude ? { lat: user.homeLatitude, lng: user.homeLongitude } : null
   );
   const [panelCollapsed, setPanelCollapsed] = useState(false);
 
-  // Address and Commune Search
+  // Address and street search
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<GeocodedPlace[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [noSearchMatches, setNoSearchMatches] = useState(false);
   const [flyToCoords, setFlyToCoords] = useState<{ lat: number; lng: number } | null>(
     user?.homeLatitude && user?.homeLongitude ? { lat: user.homeLatitude, lng: user.homeLongitude } : null
   );
 
-  const isProOrAdmin = (user?.subscriptionTier && user.subscriptionTier !== 'free') || user?.role === 'admin';
+  const isProOrAdmin =
+    (user?.subscriptionTier && user.subscriptionTier !== 'free') || user?.role === 'admin';
   const protectedPets = myPets.filter((p) => isProOrAdmin || p.hasPurchasedPlate);
   const homeLocation =
-    user?.homeLatitude && user?.homeLongitude
+    user?.homeLatitude !== undefined && user?.homeLongitude !== undefined
       ? {
           lat: user.homeLatitude,
           lng: user.homeLongitude,
@@ -84,50 +81,56 @@ export const MapPage: React.FC<MapPageProps> = ({ onOpenQuickReport, lastReporte
         }
       : null;
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
-      const userLat = user?.homeLatitude || -33.4489;
-      const userLng = user?.homeLongitude || -70.6693;
-
-      const requests: Promise<any>[] = [
-        api.get('/sightings'),
-        api.get('/pets/radar-active'),
-        api.get('/veterinaries', { params: { lat: userLat, lng: userLng, sortBy: 'distance' } }),
-        api.get('/stores'),
-      ];
-
+      const requests: Promise<any>[] = [api.get('/sightings'), api.get('/pets/radar-active')];
       if (user) {
         requests.push(api.get('/pets/my-pets').catch(() => ({ data: { pets: [] } })));
       }
-
-      const [sightingsRes, radarRes, vetsRes, storesRes, myPetsRes] = await Promise.all(requests);
+      const [sightingsRes, radarRes, myPetsRes] = await Promise.all(requests);
       setSightings(sightingsRes.data.sightings || []);
       setLostPets(radarRes.data.radarPets || []);
-      setVeterinaries(vetsRes.data.veterinaries || []);
-      setStores(storesRes.data.stores || []);
       if (myPetsRes?.data?.pets) {
         setMyPets(myPetsRes.data.pets);
       }
     } catch (err) {
       console.error('Error fetching map data', err);
     }
-  };
-
-  const handleUserLocationFound = async (lat: number, lng: number) => {
-    setCurrentUserCoords({ lat, lng });
-    try {
-      const res = await api.get('/veterinaries', { params: { lat, lng, sortBy: 'distance' } });
-      if (res.data?.veterinaries) {
-        setVeterinaries(res.data.veterinaries);
-      }
-    } catch (e) {
-      console.warn('Error reloading veterinaries around GPS', e);
-    }
-  };
+  }, [user]);
 
   useEffect(() => {
-    fetchData();
-  }, []);
+    void fetchData();
+  }, [fetchData]);
+
+  // Center map automatically on user's saved Home once AuthContext finishes loading
+  useEffect(() => {
+    if (user?.homeLatitude !== undefined && user?.homeLongitude !== undefined) {
+      const coords = { lat: user.homeLatitude, lng: user.homeLongitude };
+      setCurrentUserCoords(coords);
+      setFlyToCoords(coords);
+      onActiveCoordsChange?.(coords);
+    } else if (navigator.geolocation) {
+      // Auto-center via GPS for users without saved home address (e.g., guests or international users)
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+          setCurrentUserCoords(coords);
+          setFlyToCoords(coords);
+          onActiveCoordsChange?.(coords);
+        },
+        () => {
+          // Keep default center if GPS not yet permitted
+        },
+        { enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 }
+      );
+    }
+  }, [user?.id, user?.homeLatitude, user?.homeLongitude]);
+
+  const handleUserLocationFound = (lat: number, lng: number) => {
+    const coords = { lat, lng };
+    setCurrentUserCoords(coords);
+    onActiveCoordsChange?.(coords);
+  };
 
   // Real-time socket updates for immediate sightings and radar waves
   useEffect(() => {
@@ -136,10 +139,10 @@ export const MapPage: React.FC<MapPageProps> = ({ onOpenQuickReport, lastReporte
     });
 
     socket.on('radar:wave', (payload: any) => {
-      if (payload.type === 'sighting' && payload.data) {
+      if ((payload.type === 'sighting' || payload.type === 'perimeter_escape') && payload.data) {
         setSightings((prev) => [payload.data, ...prev.filter((s) => s.id !== payload.data.id)]);
       } else if (payload.type === 'lost_pet' && payload.data) {
-        setLostPets((prev) => [payload.data, ...prev.filter((p) => p.petId !== payload.data.petId)]);
+        void fetchData();
       }
     });
 
@@ -147,44 +150,56 @@ export const MapPage: React.FC<MapPageProps> = ({ onOpenQuickReport, lastReporte
       socket.off('sighting:new');
       socket.off('radar:wave');
     };
-  }, []);
+  }, [fetchData]);
 
   // If a sighting was just submitted by the user in this session, inject immediately and fly to it
   useEffect(() => {
     if (lastReportedSighting) {
-      setSightings((prev) => [lastReportedSighting, ...prev.filter((s) => s.id !== lastReportedSighting.id)]);
+      setSightings((prev) => [
+        lastReportedSighting,
+        ...prev.filter((s) => s.id !== lastReportedSighting.id),
+      ]);
       setFlyToCoords({ lat: lastReportedSighting.latitude, lng: lastReportedSighting.longitude });
     }
   }, [lastReportedSighting]);
 
-  // Debounced search for streets and communes
+  // Fast debounced Google-Maps-style search biased towards user's coordinates
   useEffect(() => {
-    if (searchQuery.trim().length < 3) {
+    if (searchQuery.trim().length < 2) {
       setSearchResults([]);
+      setNoSearchMatches(false);
       return;
     }
 
     const timer = setTimeout(async () => {
       setIsSearching(true);
-      const places = await searchPlaces(searchQuery);
+      setNoSearchMatches(false);
+      const places = await searchPlaces(searchQuery, currentUserCoords || flyToCoords);
       setSearchResults(places);
+      setNoSearchMatches(places.length === 0);
       setIsSearching(false);
-    }, 450);
+    }, 350);
 
     return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [searchQuery, currentUserCoords]);
 
   const handleSelectPlace = (place: GeocodedPlace) => {
-    setFlyToCoords({ lat: place.lat, lng: place.lng });
-    setSearchQuery(place.displayName.split(',')[0]);
+    const coords = { lat: place.lat, lng: place.lng };
+    setFlyToCoords(coords);
+    setCurrentUserCoords(coords);
+    onActiveCoordsChange?.(coords);
+    setSearchQuery(place.primaryText || place.displayName.split(',')[0]);
     setSearchResults([]);
+    setNoSearchMatches(false);
   };
+
+  const radarAnchor = currentUserCoords || flyToCoords;
 
   const filteredSightings = sightings.filter((s) => {
     if (speciesFilter !== 'all' && s.species !== speciesFilter) return false;
     if (collarFilter !== 'all' && s.collarStatus !== collarFilter) return false;
-    if (radarRadiusKm && currentUserCoords) {
-      const dist = calculateDistanceKm(currentUserCoords.lat, currentUserCoords.lng, s.latitude, s.longitude);
+    if (radarRadiusKm && radarAnchor) {
+      const dist = calculateDistanceKm(radarAnchor.lat, radarAnchor.lng, s.latitude, s.longitude);
       if (dist > radarRadiusKm) return false;
     }
     return true;
@@ -192,41 +207,23 @@ export const MapPage: React.FC<MapPageProps> = ({ onOpenQuickReport, lastReporte
 
   const filteredLostPets = lostPets.filter((p) => {
     if (speciesFilter !== 'all' && p.species !== speciesFilter) return false;
-    if (radarRadiusKm && currentUserCoords) {
-      const dist = calculateDistanceKm(currentUserCoords.lat, currentUserCoords.lng, p.centerLatitude, p.centerLongitude);
+    if (radarRadiusKm && radarAnchor) {
+      const dist = calculateDistanceKm(
+        radarAnchor.lat,
+        radarAnchor.lng,
+        p.centerLatitude,
+        p.centerLongitude
+      );
       if (dist > radarRadiusKm) return false;
     }
     return true;
   });
-
-  const filteredVets = showVets
-    ? veterinaries.filter((v) => {
-        if (showOnlyEmergency && !v.isEmergency24h) return false;
-        if (radarRadiusKm && currentUserCoords) {
-          const dist = calculateDistanceKm(currentUserCoords.lat, currentUserCoords.lng, v.latitude, v.longitude);
-          if (dist > radarRadiusKm) return false;
-        }
-        return true;
-      })
-    : [];
-
-  const filteredStores = showStores
-    ? stores.filter((st) => {
-        if (radarRadiusKm && currentUserCoords) {
-          const dist = calculateDistanceKm(currentUserCoords.lat, currentUserCoords.lng, st.latitude, st.longitude);
-          if (dist > radarRadiusKm) return false;
-        }
-        return true;
-      })
-    : [];
 
   return (
     <Box sx={{ position: 'relative', width: '100%', height: 'calc(100vh - 65px)', overflow: 'hidden' }}>
       <UbicaMap
         sightings={filteredSightings}
         lostPets={filteredLostPets}
-        veterinaries={filteredVets}
-        stores={filteredStores}
         homeLocation={homeLocation}
         flyToCoords={flyToCoords}
         onUserLocationFound={handleUserLocationFound}
@@ -235,8 +232,8 @@ export const MapPage: React.FC<MapPageProps> = ({ onOpenQuickReport, lastReporte
       {homeLocation && (
         <Chip
           icon={<SecurityIcon sx={{ fontSize: '15px !important' }} />}
-          label={homeLocation.isProtected ? "🛡️ Perímetro Seguro Activo (150m)" : "🏠 Hogar en Mapa"}
-          color={homeLocation.isProtected ? "success" : "default"}
+          label={homeLocation.isProtected ? '🛡️ Perímetro Seguro Activo (150m)' : '🏠 Hogar en Mapa'}
+          color={homeLocation.isProtected ? 'success' : 'default'}
           size="small"
           sx={{
             position: 'absolute',
@@ -250,15 +247,15 @@ export const MapPage: React.FC<MapPageProps> = ({ onOpenQuickReport, lastReporte
         />
       )}
 
-      {/* Search Bar for Streets and Communes (Next to Leaflet zoom controls) */}
+      {/* Global Address Search Bar (Next to Leaflet zoom controls) */}
       <Box
         sx={{
           position: 'absolute',
           top: { xs: 12, sm: 16 },
           left: { xs: 58, sm: 66 },
           zIndex: 1000,
-          width: { xs: 'calc(100vw - 230px)', sm: 280, md: 340 },
-          maxWidth: 360,
+          width: { xs: 'calc(100vw - 80px)', sm: 310, md: 360 },
+          maxWidth: 380,
         }}
       >
         <Paper
@@ -266,7 +263,7 @@ export const MapPage: React.FC<MapPageProps> = ({ onOpenQuickReport, lastReporte
           sx={{
             display: 'flex',
             alignItems: 'center',
-            p: '2px 8px',
+            p: '4px 10px',
             borderRadius: 3,
             backgroundColor: (theme) =>
               theme.palette.mode === 'dark' ? 'rgba(17, 24, 39, 0.94)' : 'rgba(255, 255, 255, 0.94)',
@@ -276,7 +273,7 @@ export const MapPage: React.FC<MapPageProps> = ({ onOpenQuickReport, lastReporte
           <TextField
             fullWidth
             size="small"
-            placeholder="Buscar calle o comuna..."
+            placeholder="Buscar dirección, calle y número..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             variant="standard"
@@ -292,57 +289,82 @@ export const MapPage: React.FC<MapPageProps> = ({ onOpenQuickReport, lastReporte
                   {isSearching ? (
                     <CircularProgress size={16} />
                   ) : searchQuery ? (
-                    <IconButton size="small" onClick={() => setSearchQuery('')}>
+                    <IconButton
+                      size="small"
+                      aria-label="Limpiar búsqueda"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setSearchResults([]);
+                        setNoSearchMatches(false);
+                      }}
+                    >
                       <ClearIcon fontSize="small" />
                     </IconButton>
                   ) : null}
                 </InputAdornment>
               ),
-              sx: { fontSize: '0.85rem' },
+              sx: { fontSize: '0.88rem' },
             }}
           />
         </Paper>
 
         {/* Search Results Dropdown */}
-        {searchResults.length > 0 && (
+        {(searchResults.length > 0 || noSearchMatches) && (
           <Paper
             elevation={4}
             sx={{
               mt: 0.5,
-              maxHeight: 220,
+              maxHeight: 280,
               overflowY: 'auto',
-              borderRadius: 2,
+              borderRadius: 2.5,
               backgroundColor: (theme) =>
                 theme.palette.mode === 'dark' ? 'rgba(17, 24, 39, 0.98)' : 'rgba(255, 255, 255, 0.98)',
             }}
           >
-            <List dense disablePadding>
-              {searchResults.map((place, idx) => (
-                <ListItem key={idx} disablePadding>
-                  <ListItemButton onClick={() => handleSelectPlace(place)}>
-                    <ListItemText
-                      primary={place.displayName.split(',')[0]}
-                      secondary={place.displayName.split(',').slice(1, 3).join(',')}
-                      primaryTypographyProps={{ fontWeight: 700, fontSize: '0.85rem' }}
-                      secondaryTypographyProps={{ fontSize: '0.72rem' }}
-                    />
-                  </ListItemButton>
-                </ListItem>
-              ))}
-            </List>
+            {noSearchMatches ? (
+              <Box p={2}>
+                <Typography variant="caption" color="text.secondary">
+                  No encontramos coincidencias exactas. Prueba escribiendo calle y comuna o ciudad (ej. "Riquelme La Florida").
+                </Typography>
+              </Box>
+            ) : (
+              <List dense disablePadding>
+                {searchResults.map((place, idx) => (
+                  <ListItem key={idx} disablePadding divider={idx < searchResults.length - 1}>
+                    <ListItemButton onClick={() => handleSelectPlace(place)} sx={{ py: 1 }}>
+                      <PinIcon fontSize="small" color="primary" sx={{ mr: 1.2, flexShrink: 0 }} />
+                      <ListItemText
+                        primary={place.primaryText || place.displayName.split(',')[0]}
+                        secondary={place.secondaryText || place.displayName.split(',').slice(1, 3).join(', ')}
+                        primaryTypographyProps={{ fontWeight: 800, fontSize: '0.85rem' }}
+                        secondaryTypographyProps={{ fontSize: '0.73rem' }}
+                      />
+                      {place.distanceLabel && (
+                        <Chip
+                          label={place.distanceLabel}
+                          size="small"
+                          variant="outlined"
+                          sx={{ ml: 1, fontSize: '0.68rem', fontWeight: 700, flexShrink: 0 }}
+                        />
+                      )}
+                    </ListItemButton>
+                  </ListItem>
+                ))}
+              </List>
+            )}
           </Paper>
         )}
       </Box>
 
-      {/* Floating Control Overlay - Positioned on Top Right to avoid blocking Leaflet zoom controls */}
+      {/* Floating Control Overlay - Focused 100% on Live Radar & Lost Pets */}
       <Paper
         elevation={4}
         sx={{
           position: 'absolute',
-          top: { xs: 12, sm: 16 },
+          top: { xs: 68, sm: 16 },
           right: { xs: 12, sm: 16 },
           left: 'auto',
-          zIndex: 1000,
+          zIndex: 999,
           p: { xs: 1.5, sm: 2 },
           borderRadius: 3,
           backdropFilter: 'blur(10px)',
@@ -362,7 +384,7 @@ export const MapPage: React.FC<MapPageProps> = ({ onOpenQuickReport, lastReporte
           </Box>
           <Box display="flex" alignItems="center" gap={0.5}>
             <Chip
-              label={`${lostPets.length} Perdidos • ${sightings.length} Vistos`}
+              label={`${filteredLostPets.length} Perdidos • ${filteredSightings.length} Vistos`}
               size="small"
               color="error"
               variant="outlined"
@@ -385,7 +407,7 @@ export const MapPage: React.FC<MapPageProps> = ({ onOpenQuickReport, lastReporte
             <Typography variant="caption" fontWeight="800" color="text.secondary" display="block" mb={0.5}>
               ESPECIES:
             </Typography>
-            <Stack direction="row" spacing={0.8} mb={1}>
+            <Stack direction="row" spacing={0.8} mb={1.2}>
               <Chip
                 label="Todos"
                 size="small"
@@ -409,17 +431,18 @@ export const MapPage: React.FC<MapPageProps> = ({ onOpenQuickReport, lastReporte
               />
             </Stack>
 
-            {/* Radar Radius Filter */}
+            {/* Location-Anchored Radar Radius Filter */}
             <Typography variant="caption" fontWeight="800" color="text.secondary" display="block" mb={0.5}>
-              RADIO DE BÚSQUEDA:
+              {radarAnchor ? 'RADIO DESDE TU UBICACIÓN:' : 'RADIO DE BÚSQUEDA:'}
             </Typography>
-            <Stack direction="row" spacing={0.6} mb={1} flexWrap="wrap" gap={0.5}>
+            <Stack direction="row" spacing={0.6} flexWrap="wrap" gap={0.5}>
               {[
-                { label: 'Todos', value: null },
                 { label: '1 km', value: 1 },
                 { label: '3 km', value: 3 },
                 { label: '5 km', value: 5 },
                 { label: '10 km', value: 10 },
+                { label: '15 km', value: 15 },
+                { label: 'Global', value: null },
               ].map((r) => (
                 <Chip
                   key={r.label}
@@ -433,54 +456,6 @@ export const MapPage: React.FC<MapPageProps> = ({ onOpenQuickReport, lastReporte
                 />
               ))}
             </Stack>
-
-            <Divider sx={{ my: 1 }} />
-
-            {/* Directory Toggles: Vets & Stores */}
-            <Typography variant="caption" fontWeight="800" color="text.secondary" display="block" mb={0.5}>
-              SERVICIOS EN EL MAPA:
-            </Typography>
-
-            <Stack direction="row" spacing={1} mb={1}>
-              <Chip
-                icon={<VetIcon />}
-                label="Veterinarias"
-                color={showVets ? 'success' : 'default'}
-                variant={showVets ? 'filled' : 'outlined'}
-                onClick={() => setShowVets(!showVets)}
-                clickable
-                size="small"
-                sx={{ fontWeight: 700 }}
-              />
-              <Chip
-                icon={<StoreIcon />}
-                label="Tiendas"
-                color={showStores ? 'primary' : 'default'}
-                variant={showStores ? 'filled' : 'outlined'}
-                onClick={() => setShowStores(!showStores)}
-                clickable
-                size="small"
-                sx={{ fontWeight: 700 }}
-              />
-            </Stack>
-
-            {showVets && (
-              <FormControlLabel
-                control={
-                  <Switch
-                    size="small"
-                    checked={showOnlyEmergency}
-                    onChange={(e) => setShowOnlyEmergency(e.target.checked)}
-                    color="error"
-                  />
-                }
-                label={
-                  <Typography variant="caption" fontWeight="700" color="error.main">
-                    Solo Urgencias 24 Horas
-                  </Typography>
-                }
-              />
-            )}
           </Box>
         </Collapse>
       </Paper>
@@ -504,9 +479,11 @@ export const MapPage: React.FC<MapPageProps> = ({ onOpenQuickReport, lastReporte
           sx={{
             px: 3,
             py: 1.4,
+            minHeight: 44,
             fontWeight: 800,
-            fontSize: '1rem',
+            fontSize: '0.95rem',
             borderRadius: 50,
+            whiteSpace: 'nowrap',
             boxShadow: '0 8px 24px rgba(249, 115, 22, 0.45)',
           }}
         >

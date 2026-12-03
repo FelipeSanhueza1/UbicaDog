@@ -28,8 +28,6 @@ import {
   Brightness4 as DarkIcon,
   Brightness7 as LightIcon,
   AdminPanelSettings as AdminIcon,
-  LocalHospital as VetIcon,
-  Store as StoreIcon,
   Star as StarIcon,
   Menu as MenuIcon,
   Close as CloseIcon,
@@ -47,7 +45,7 @@ interface NavbarProps {
   activeLostCount?: number;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ onOpenQuickReport, activeLostCount = 2 }) => {
+export const Navbar: React.FC<NavbarProps> = ({ onOpenQuickReport, activeLostCount = 0 }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, logout } = useAuth();
@@ -173,16 +171,6 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenQuickReport, activeLostCou
             sx={{ fontWeight: 600 }}
           >
             Avistamientos
-          </Button>
-
-          {/* Veterinary directory */}
-          <Button
-            startIcon={<VetIcon sx={{ color: '#10B981' }} />}
-            color={location.pathname === '/veterinaries' ? 'primary' : 'inherit'}
-            onClick={() => handleNav('/veterinaries')}
-            sx={{ fontWeight: 600 }}
-          >
-            Veterinarias
           </Button>
 
           {/* Plans & Pricing Button */}
@@ -459,22 +447,6 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenQuickReport, activeLostCou
                 <ListItemText
                   primary="Avistamientos Callejeros"
                   primaryTypographyProps={{ fontWeight: location.pathname === '/sightings' ? 800 : 600 }}
-                />
-              </ListItemButton>
-            </ListItem>
-
-            <ListItem disablePadding sx={{ mb: 0.5 }}>
-              <ListItemButton
-                selected={location.pathname === '/veterinaries'}
-                onClick={() => handleNav('/veterinaries')}
-                sx={{ borderRadius: 2 }}
-              >
-                <ListItemIcon sx={{ minWidth: 40, color: '#10B981' }}>
-                  <VetIcon />
-                </ListItemIcon>
-                <ListItemText
-                  primary="Veterinarias de Urgencia"
-                  primaryTypographyProps={{ fontWeight: location.pathname === '/veterinaries' ? 800 : 600 }}
                 />
               </ListItemButton>
             </ListItem>

@@ -3,11 +3,14 @@
   "version": "1.0.0",
   "description": "UbicaDog Backend API - Express, TypeScript, Socket.io, Stripe, reCAPTCHA & Geospatial Radar Engine",
   "main": "dist/index.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "postinstall": "prisma generate",
     "build": "prisma generate && tsc",
-    "start": "prisma db push --skip-generate && node dist/index.js",
+    "start": "node dist/start.js",
     "db:push": "prisma db push",
     "db:seed": "tsx src/services/seed.ts",
     "db:import-json": "tsx src/services/seed.ts --import-json",

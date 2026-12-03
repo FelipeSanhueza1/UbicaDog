@@ -11,6 +11,9 @@ export interface UserCoordinates {
 
 export interface GeocodedPlace {
   displayName: string;
+  primaryText?: string;
+  secondaryText?: string;
+  distanceLabel?: string;
   lat: number;
   lng: number;
   type?: string;
@@ -90,86 +93,213 @@ export async function reverseGeocode(lat: number, lng: number): Promise<string> 
 }
 
 /**
- * Search places, streets, and communes in Chile with high precision for house numbers
+ * Global hybrid autocomplete search (Photon + Nominatim) biased towards user's GPS/Home location.
+ * Supports any country, preserves house numbers cleanly, deduplicates and sorts by proximity.
  */
-export async function searchPlaces(query: string): Promise<GeocodedPlace[]> {
+export async function searchPlaces(
+  query: string,
+  nearCoords?: { lat: number; lng: number } | null
+): Promise<GeocodedPlace[]> {
   if (!query || query.trim().length < 2) return [];
 
   const rawQuery = query.trim();
   const numberMatch = rawQuery.match(/\b\d+\b/);
   const houseNumber = numberMatch ? numberMatch[0] : null;
+  const streetOnly = houseNumber
+    ? rawQuery.replace(new RegExp(`\\b${houseNumber}\\b`, 'g'), '').replace(/\s+/g, ' ').trim()
+    : rawQuery;
+
+  const normalizeText = (txt: string) =>
+    txt
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+
+  const searchTokens = normalizeText(streetOnly)
+    .split(/\s+/)
+    .filter((t) => t.length >= 2);
 
   try {
-    let res = await fetch(
-      `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
-        rawQuery
-      )}&countrycodes=cl&limit=6&addressdetails=1`,
-      {
-        headers: {
-          'Accept-Language': 'es',
-          'User-Agent': 'UbicaDogApp/1.0 (contacto@ubicadog.com)',
-        },
-      }
-    );
+    const biasParams = nearCoords ? `&lat=${nearCoords.lat}&lon=${nearCoords.lng}` : '';
+    const viewboxParam = nearCoords
+      ? `&viewbox=${(nearCoords.lng - 0.5).toFixed(3)},${(nearCoords.lat + 0.5).toFixed(3)},${(nearCoords.lng + 0.5).toFixed(3)},${(nearCoords.lat - 0.5).toFixed(3)}`
+      : '';
 
-    let data: any[] = res.ok ? await res.json() : [];
+    const requests: Promise<any>[] = [
+      fetch(
+        `https://photon.komoot.io/api/?q=${encodeURIComponent(rawQuery)}${biasParams}&limit=10`
+      )
+        .then((r) => (r.ok ? r.json() : { features: [] }))
+        .catch(() => ({ features: [] })),
+      fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
+          rawQuery
+        )}&limit=8&addressdetails=1${viewboxParam}`,
+        { headers: { 'Accept-Language': 'es' } }
+      )
+        .then((r) => (r.ok ? r.json() : []))
+        .catch(() => []),
+    ];
 
-    // Fallback if 0 results and a house number was included (retry with street/commune and attach number)
-    if (data.length === 0 && houseNumber) {
-      const strippedQuery = rawQuery
-        .replace(new RegExp(`\\b${houseNumber}\\b`, 'g'), '')
-        .replace(/\s+/g, ' ')
-        .trim();
-      if (strippedQuery.length >= 3) {
-        res = await fetch(
+    if (houseNumber && streetOnly.length >= 2) {
+      requests.push(
+        fetch(
+          `https://photon.komoot.io/api/?q=${encodeURIComponent(streetOnly)}${biasParams}&limit=10`
+        )
+          .then((r) => (r.ok ? r.json() : { features: [] }))
+          .catch(() => ({ features: [] }))
+      );
+      requests.push(
+        fetch(
           `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
-            strippedQuery
-          )}&countrycodes=cl&limit=6&addressdetails=1`,
-          {
-            headers: {
-              'Accept-Language': 'es',
-              'User-Agent': 'UbicaDogApp/1.0 (contacto@ubicadog.com)',
-            },
-          }
-        );
-        if (res.ok) {
-          data = await res.json();
-        }
-      }
+            streetOnly
+          )}&limit=6&addressdetails=1${viewboxParam}`,
+          { headers: { 'Accept-Language': 'es' } }
+        )
+          .then((r) => (r.ok ? r.json() : []))
+          .catch(() => [])
+      );
     }
 
-    return data.map((item: any) => {
-      const addr = item.address || {};
-      const road = addr.road || addr.pedestrian || addr.street || addr.residential || '';
-      const num = addr.house_number || houseNumber || '';
-      const suburb = addr.suburb || addr.neighbourhood || addr.quarter || '';
-      const city = addr.city || addr.town || addr.municipality || addr.county || '';
-      const state = addr.state || '';
+    const [photonExact, nomExact, photonStreet, nomStreet] = await Promise.all(requests);
 
-      let formattedTitle = '';
-      if (road) {
-        formattedTitle = num ? `${road} ${num}` : road;
-      } else {
-        formattedTitle = item.display_name.split(',')[0];
-        if (num && !formattedTitle.includes(num)) {
-          formattedTitle = `${formattedTitle} ${num}`;
-        }
+    interface Candidate {
+      primaryText: string;
+      secondaryText: string;
+      lat: number;
+      lng: number;
+      type?: string;
+      tokenMatches: number;
+      exactHouse: boolean;
+      distKm: number;
+    }
+
+    const candidates: Candidate[] = [];
+
+    const addCandidate = (
+      road: string,
+      returnedNum: string | undefined,
+      areaParts: (string | undefined)[],
+      lat: number,
+      lng: number,
+      type?: string
+    ) => {
+      if (!road || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+      const num = returnedNum || houseNumber || '';
+      const primaryText = num && !road.includes(num) ? `${road} ${num}` : road;
+
+      const cleanParts = Array.from(
+        new Set(
+          areaParts
+            .map((p) => (p ? p.trim() : ''))
+            .filter((p) => Boolean(p) && p !== road && !primaryText.includes(p))
+        )
+      );
+      const secondaryText = cleanParts.join(', ');
+
+      const fullNormalized = normalizeText(`${road} ${secondaryText}`);
+      const tokenMatches = searchTokens.reduce(
+        (acc, tok) => (fullNormalized.includes(tok) ? acc + 1 : acc),
+        0
+      );
+
+      // Filter out irrelevant fuzzy cross-continent hallucinations if tokens don't match
+      if (searchTokens.length > 0 && tokenMatches === 0) {
+        return;
       }
 
-      const rawParts = [suburb, city, state].filter(
-        (p) => Boolean(p) && p !== road && !formattedTitle.includes(p)
-      );
-      const secondaryParts = Array.from(new Set(rawParts));
-      const cleanDisplayName =
-        secondaryParts.length > 0 ? `${formattedTitle}, ${secondaryParts.join(', ')}` : formattedTitle;
+      const distKm = nearCoords ? calculateDistanceKm(nearCoords.lat, nearCoords.lng, lat, lng) : 9999;
 
-      return {
-        displayName: cleanDisplayName,
-        lat: parseFloat(item.lat),
-        lng: parseFloat(item.lon),
-        type: item.type,
-      };
+      candidates.push({
+        primaryText,
+        secondaryText,
+        lat,
+        lng,
+        type,
+        tokenMatches,
+        exactHouse: Boolean(returnedNum),
+        distKm,
+      });
+    };
+
+    const parsePhoton = (data: any) => {
+      for (const f of data?.features || []) {
+        const p = f.properties || {};
+        const coords = f.geometry?.coordinates;
+        if (!coords || coords.length < 2) continue;
+        const road = p.street || p.name || '';
+        const area = p.district || p.locality || p.suburb || '';
+        const city = p.city || p.town || p.county || '';
+        addCandidate(road, p.housenumber, [area, city, p.state, p.country], coords[1], coords[0], p.type);
+      }
+    };
+
+    const parseNominatim = (items: any[]) => {
+      for (const item of Array.isArray(items) ? items : []) {
+        const a = item.address || {};
+        const road = a.road || a.pedestrian || a.street || a.residential || item.display_name?.split(',')[0] || '';
+        const area = a.suburb || a.neighbourhood || a.quarter || '';
+        const city = a.city || a.town || a.municipality || a.county || '';
+        addCandidate(
+          road,
+          a.house_number,
+          [area, city, a.state, a.country],
+          parseFloat(item.lat),
+          parseFloat(item.lon),
+          item.type
+        );
+      }
+    };
+
+    parsePhoton(photonExact);
+    parseNominatim(nomExact);
+    if (photonStreet) parsePhoton(photonStreet);
+    if (nomStreet) parseNominatim(nomStreet);
+
+    // Rank by matching search tokens first, then proximity to user, then exact house number
+    candidates.sort((a, b) => {
+      if (b.tokenMatches !== a.tokenMatches) return b.tokenMatches - a.tokenMatches;
+      if (nearCoords) {
+        // Favor nearby matches strongly (within 50km beats faraway results even if exact house)
+        const aLocal = a.distKm <= 50;
+        const bLocal = b.distKm <= 50;
+        if (aLocal !== bLocal) return aLocal ? -1 : 1;
+        if (Math.abs(a.distKm - b.distKm) > 1) return a.distKm - b.distKm;
+      }
+      if (a.exactHouse !== b.exactHouse) return a.exactHouse ? -1 : 1;
+      return a.distKm - b.distKm;
     });
+
+    const seen = new Set<string>();
+    const results: GeocodedPlace[] = [];
+
+    for (const c of candidates) {
+      const dedupeKey = `${normalizeText(c.primaryText)}|${normalizeText(c.secondaryText)}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      const distanceLabel =
+        nearCoords && c.distKm < 9999
+          ? c.distKm < 1
+            ? `${Math.max(50, Math.round(c.distKm * 1000))} m`
+            : `${c.distKm.toFixed(1)} km`
+          : undefined;
+
+      results.push({
+        displayName: c.secondaryText ? `${c.primaryText}, ${c.secondaryText}` : c.primaryText,
+        primaryText: c.primaryText,
+        secondaryText: c.secondaryText,
+        distanceLabel,
+        lat: c.lat,
+        lng: c.lng,
+        type: c.type,
+      });
+
+      if (results.length >= 8) break;
+    }
+
+    return results;
   } catch (error) {
     console.warn('Error in searchPlaces:', error);
     return [];

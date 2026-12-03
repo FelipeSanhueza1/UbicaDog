@@ -17,7 +17,6 @@ import {
 import {
   Close as CloseIcon,
   Pets as PetIcon,
-  Home as HomeIcon,
   MyLocation as GpsIcon,
   Star as StarIcon,
   PhotoCamera as CameraIcon,
@@ -27,6 +26,7 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../../services/api';
 import { Species, PetSize } from '../../types';
 import { getUserCoordinates, reverseGeocode } from '../../services/geoService';
+import { AddressAutocompleteField } from '../Common/AddressAutocompleteField';
 import { compressImage } from '../../utils/imageCompressor';
 
 interface RegisterPetDialogProps {
@@ -251,13 +251,16 @@ export const RegisterPetDialog: React.FC<RegisterPetDialogProps> = ({
 
           <Grid container spacing={2} sx={{ mb: 3 }}>
             <Grid item xs={12} sm={8}>
-              <TextField
-                fullWidth
+              <AddressAutocompleteField
                 label="Dirección del hogar *"
+                placeholder="Ej. Riquelme 8297, La Florida"
                 value={homeAddress}
-                onChange={(e) => setHomeAddress(e.target.value)}
-                InputProps={{
-                  startAdornment: <HomeIcon sx={{ mr: 1, color: 'text.secondary' }} />,
+                nearCoords={{ lat: homeLatitude, lng: homeLongitude }}
+                onAddressChange={(addr) => setHomeAddress(addr)}
+                onPlaceSelected={(place) => {
+                  setHomeAddress(place.displayName);
+                  setHomeLatitude(place.lat);
+                  setHomeLongitude(place.lng);
                 }}
               />
             </Grid>

@@ -12,27 +12,20 @@ import L from 'leaflet';
 import {
   Box,
   Typography,
-  Chip,
   Card,
   CardMedia,
   CardContent,
   Button,
-  Stack,
   Fab,
   Tooltip,
-  Rating,
   Snackbar,
   Alert,
 } from '@mui/material';
 import {
   MyLocation as GpsIcon,
   Phone as PhoneIcon,
-  LocalHospital as VetIcon,
-  Store as StoreIcon,
-  Star as StarIcon,
-  WhatsApp as WhatsAppIcon,
 } from '@mui/icons-material';
-import { Sighting, LostRadarPet, Veterinary, PetStore } from '../../types';
+import { Sighting, LostRadarPet } from '../../types';
 import { getUserCoordinates } from '../../services/geoService';
 import { sendUserLocation } from '../../services/socket';
 
@@ -48,8 +41,6 @@ export interface HomeLocationData {
 interface UbicaMapProps {
   sightings: Sighting[];
   lostPets: LostRadarPet[];
-  veterinaries?: Veterinary[];
-  stores?: PetStore[];
   homeLocation?: HomeLocationData | null;
   onMapClick?: (lat: number, lng: number) => void;
   flyToCoords?: { lat: number; lng: number } | null;
@@ -126,58 +117,6 @@ const createSightingIcon = (species: string, hasCollar: boolean) => {
     `,
     iconSize: [38, 38],
     iconAnchor: [19, 38],
-  });
-};
-
-const createVeterinaryIcon = (is24h: boolean) => {
-  return L.divIcon({
-    className: 'vet-pin',
-    html: `
-      <div style="
-        background-color: ${is24h ? '#DC2626' : '#10B981'};
-        width: 38px;
-        height: 38px;
-        border-radius: 50% 50% 50% 0;
-        transform: rotate(-45deg);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.35);
-        border: 2px solid white;
-      ">
-        <div style="transform: rotate(45deg); font-size: 18px;">
-          ${is24h ? '🚨' : '🏥'}
-        </div>
-      </div>
-    `,
-    iconSize: [38, 38],
-    iconAnchor: [19, 38],
-  });
-};
-
-const createStoreIcon = (isPremium: boolean) => {
-  return L.divIcon({
-    className: 'store-pin',
-    html: `
-      <div style="
-        background: ${isPremium ? 'linear-gradient(135deg, #F59E0B, #D97706)' : '#2563EB'};
-        width: ${isPremium ? '42px' : '36px'};
-        height: ${isPremium ? '42px' : '36px'};
-        border-radius: 50% 50% 50% 0;
-        transform: rotate(-45deg);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        box-shadow: ${isPremium ? '0 0 16px rgba(245, 158, 11, 0.7)' : '0 4px 10px rgba(0,0,0,0.3)'};
-        border: 2px solid white;
-      ">
-        <div style="transform: rotate(45deg); font-size: ${isPremium ? '19px' : '16px'};">
-          ${isPremium ? '⭐' : '🛍️'}
-        </div>
-      </div>
-    `,
-    iconSize: [40, 40],
-    iconAnchor: [20, 40],
   });
 };
 
@@ -279,8 +218,6 @@ function LocateControl({
 export const UbicaMap: React.FC<UbicaMapProps> = ({
   sightings,
   lostPets,
-  veterinaries = [],
-  stores = [],
   homeLocation,
   onMapClick,
   flyToCoords,
@@ -482,128 +419,6 @@ export const UbicaMap: React.FC<UbicaMapProps> = ({
           </Marker>
         ))}
 
-        {/* 3. VETERINARIES WITH RATING & GPS DISTANCE */}
-        {veterinaries.map((v) => (
-          <Marker
-            key={v.id}
-            position={[v.latitude, v.longitude]}
-            icon={createVeterinaryIcon(v.isEmergency24h)}
-          >
-            <Popup>
-              <Card sx={{ maxWidth: 290, boxShadow: 'none' }}>
-                <CardMedia component="img" height="110" image={v.photoUrl} alt={v.clinicName} />
-                <CardContent sx={{ p: 1.5 }}>
-                  <Stack direction="row" spacing={0.5} mb={0.5}>
-                    <Chip
-                      label={v.isEmergency24h ? '🚨 Urgencias 24h' : '🏥 Veterinaria'}
-                      size="small"
-                      color={v.isEmergency24h ? 'error' : 'success'}
-                      sx={{ fontWeight: 700 }}
-                    />
-                    {v.formattedDistance && (
-                      <Chip label={`A ${v.formattedDistance}`} size="small" variant="outlined" />
-                    )}
-                  </Stack>
-                  <Typography variant="subtitle1" fontWeight="800">
-                    {v.clinicName}
-                  </Typography>
-                  <Box display="flex" alignItems="center" gap={0.5} my={0.5}>
-                    <Rating value={v.rating} precision={0.1} size="small" readOnly />
-                    <Typography variant="body2" fontWeight="700">
-                      {v.rating} ({v.reviewCount} reseñas)
-                    </Typography>
-                  </Box>
-                  <Typography variant="caption" color="text.secondary" display="block">
-                    🕒 {v.openingHours}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary" display="block" mb={1}>
-                    📍 {v.address}
-                  </Typography>
-                  <Button
-                    fullWidth
-                    variant="contained"
-                    color="success"
-                    size="small"
-                    startIcon={<PhoneIcon />}
-                    href={`tel:${v.phone}`}
-                  >
-                    Llamar Urgencia ({v.phone})
-                  </Button>
-                </CardContent>
-              </Card>
-            </Popup>
-          </Marker>
-        ))}
-
-        {/* 4. PET STORES ($5.000 Basic & $10.000 Premium) */}
-        {stores.map((st) => (
-          <Marker
-            key={st.id}
-            position={[st.latitude, st.longitude]}
-            icon={createStoreIcon(st.isPromoted)}
-          >
-            <Popup>
-              <Card sx={{ maxWidth: 300, boxShadow: 'none' }}>
-                <CardContent sx={{ p: 1.5 }}>
-                  <Stack direction="row" spacing={1} alignItems="center" mb={1}>
-                    <Box
-                      component="img"
-                      src={st.logoUrl}
-                      alt="Logo"
-                      sx={{ width: 44, height: 44, borderRadius: 2, objectFit: 'cover' }}
-                    />
-                    <Box>
-                      <Typography variant="subtitle2" fontWeight="800">
-                        {st.businessName}
-                      </Typography>
-                      {st.isPromoted ? (
-                        <Chip
-                          label="⭐ Comercio Premium Destacado"
-                          size="small"
-                          color="warning"
-                          sx={{ fontWeight: 700, fontSize: '0.65rem' }}
-                        />
-                      ) : (
-                        <Chip label="Comercio Asociado" size="small" variant="outlined" />
-                      )}
-                    </Box>
-                  </Stack>
-
-                  <Typography variant="caption" color="text.secondary" paragraph sx={{ mb: 1 }}>
-                    {st.description}
-                  </Typography>
-
-                  {/* Promotions Coupon */}
-                  {st.promotions && st.promotions.length > 0 && (
-                    <Box p={1} mb={1} borderRadius={1.5} bgcolor="warning.50" border="1px dashed #F59E0B">
-                      <Typography variant="caption" fontWeight="800" color="warning.dark">
-                        🎟️ Cupón de la Comunidad:
-                      </Typography>
-                      <Typography variant="body2" fontWeight="900" color="warning.main">
-                        {st.promotions[0].title}
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary">
-                        Usa el código: <strong>{st.promotions[0].code}</strong>
-                      </Typography>
-                    </Box>
-                  )}
-
-                  <Button
-                    fullWidth
-                    variant="contained"
-                    color="primary"
-                    size="small"
-                    startIcon={<WhatsAppIcon />}
-                    href={`https://wa.me/${st.whatsapp?.replace(/[^0-9]/g, '')}`}
-                    target="_blank"
-                  >
-                    Contactar por WhatsApp
-                  </Button>
-                </CardContent>
-              </Card>
-            </Popup>
-          </Marker>
-        ))}
       </MapContainer>
     </Box>
   );

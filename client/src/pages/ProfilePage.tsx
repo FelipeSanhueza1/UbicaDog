@@ -24,7 +24,6 @@ import {
   Person as PersonIcon,
   Email as EmailIcon,
   Phone as PhoneIcon,
-  Home as HomeIcon,
   MyLocation as GpsIcon,
   PhotoCamera as CameraIcon,
   Lock as LockIcon,
@@ -40,6 +39,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { compressImage } from '../utils/imageCompressor';
 import { getUserCoordinates, reverseGeocode } from '../services/geoService';
+import { AddressAutocompleteField } from '../components/Common/AddressAutocompleteField';
 import {
   subscribeToWebPush,
   sendTestPushNotification,
@@ -410,17 +410,24 @@ export const ProfilePage: React.FC = () => {
                     Sirve como centro de radar para avisarte de inmediato si se avista una mascota perdida cerca de tu casa.
                   </Typography>
 
-                  <TextField
-                    fullWidth
-                    label="Dirección de Casa (Comuna, Calle, Número)"
-                    placeholder="Ej. Av. Providencia 1240, Santiago"
-                    value={homeAddress}
-                    onChange={(e) => setHomeAddress(e.target.value)}
-                    sx={{ mb: 1.5 }}
-                    InputProps={{
-                      startAdornment: <HomeIcon sx={{ color: 'text.secondary', mr: 1 }} fontSize="small" />,
-                    }}
-                  />
+                  <Box mb={1.5}>
+                    <AddressAutocompleteField
+                      label="Dirección de Casa (Calle, Número, Comuna o Ciudad)"
+                      placeholder="Ej. Riquelme 8297, La Florida o Av. Santa Fe 1500"
+                      value={homeAddress}
+                      nearCoords={
+                        homeLatitude !== undefined && homeLongitude !== undefined
+                          ? { lat: homeLatitude, lng: homeLongitude }
+                          : null
+                      }
+                      onAddressChange={(addr) => setHomeAddress(addr)}
+                      onPlaceSelected={(place) => {
+                        setHomeAddress(place.displayName);
+                        setHomeLatitude(place.lat);
+                        setHomeLongitude(place.lng);
+                      }}
+                    />
+                  </Box>
 
                   <Box display="flex" alignItems="center" gap={1.5} flexWrap="wrap">
                     <Button

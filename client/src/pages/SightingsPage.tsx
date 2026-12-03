@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   Container,
   Box,
@@ -22,19 +22,30 @@ import {
   AccessTime as TimeIcon,
 } from '@mui/icons-material';
 import { api } from '../services/api';
-import { Sighting, Species, CollarStatus } from '../types';
+import { socket } from '../services/socket';
+import { useAuth } from '../context/AuthContext';
+import { calculateDistanceKm } from '../services/geoService';
+import { Sighting } from '../types';
 
 interface SightingsPageProps {
   onOpenQuickReport: () => void;
+  lastReportedSighting?: Sighting | null;
 }
 
-export const SightingsPage: React.FC<SightingsPageProps> = ({ onOpenQuickReport }) => {
+export const SightingsPage: React.FC<SightingsPageProps> = ({
+  onOpenQuickReport,
+  lastReportedSighting,
+}) => {
+  const { user } = useAuth();
   const [sightings, setSightings] = useState<Sighting[]>([]);
   const [species, setSpecies] = useState<string>('all');
   const [collarStatus, setCollarStatus] = useState<string>('all');
+  const [radiusKm, setRadiusKm] = useState<string>(
+    user?.homeLatitude && user?.homeLongitude ? '25' : 'all'
+  );
   const [loading, setLoading] = useState(true);
 
-  const fetchSightings = async () => {
+  const fetchSightings = useCallback(async () => {
     try {
       const res = await api.get('/sightings', {
         params: {
@@ -48,11 +59,53 @@ export const SightingsPage: React.FC<SightingsPageProps> = ({ onOpenQuickReport 
     } finally {
       setLoading(false);
     }
-  };
+  }, [species, collarStatus]);
 
   useEffect(() => {
-    fetchSightings();
-  }, [species, collarStatus]);
+    void fetchSightings();
+  }, [fetchSightings]);
+
+  useEffect(() => {
+    const handleNew = (newSighting: Sighting) => {
+      setSightings((prev) => [newSighting, ...prev.filter((s) => s.id !== newSighting.id)]);
+    };
+
+    const handleWave = (payload: any) => {
+      if ((payload.type === 'sighting' || payload.type === 'perimeter_escape') && payload.data) {
+        setSightings((prev) => [payload.data, ...prev.filter((s) => s.id !== payload.data.id)]);
+      }
+    };
+
+    socket.on('sighting:new', handleNew);
+    socket.on('radar:wave', handleWave);
+
+    return () => {
+      socket.off('sighting:new', handleNew);
+      socket.off('radar:wave', handleWave);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (lastReportedSighting) {
+      setSightings((prev) => [
+        lastReportedSighting,
+        ...prev.filter((s) => s.id !== lastReportedSighting.id),
+      ]);
+    }
+  }, [lastReportedSighting]);
+
+  const anchorLat = user?.homeLatitude;
+  const anchorLng = user?.homeLongitude;
+
+  const displayedSightings = sightings.filter((s) => {
+    if (species !== 'all' && s.species !== species) return false;
+    if (collarStatus !== 'all' && s.collarStatus !== collarStatus) return false;
+    if (radiusKm !== 'all' && anchorLat !== undefined && anchorLng !== undefined) {
+      const dist = calculateDistanceKm(anchorLat, anchorLng, s.latitude, s.longitude);
+      if (dist > Number(radiusKm)) return false;
+    }
+    return true;
+  });
 
   return (
     <Container maxWidth="lg" sx={{ py: 4 }}>
@@ -71,7 +124,7 @@ export const SightingsPage: React.FC<SightingsPageProps> = ({ onOpenQuickReport 
           color="secondary"
           startIcon={<ReportIcon />}
           onClick={onOpenQuickReport}
-          sx={{ fontWeight: 700 }}
+          sx={{ fontWeight: 700, minHeight: 44 }}
         >
           Publicar Avistamiento Callejero
         </Button>
@@ -105,6 +158,22 @@ export const SightingsPage: React.FC<SightingsPageProps> = ({ onOpenQuickReport 
           <MenuItem value="with_collar">🔔 Con Collar</MenuItem>
           <MenuItem value="no_collar">🚫 Sin Collar</MenuItem>
         </TextField>
+
+        {anchorLat !== undefined && anchorLng !== undefined && (
+          <TextField
+            select
+            size="small"
+            label="Distancia desde mi Hogar"
+            value={radiusKm}
+            onChange={(e) => setRadiusKm(e.target.value)}
+            sx={{ minWidth: 200 }}
+          >
+            <MenuItem value="5">Hasta 5 km</MenuItem>
+            <MenuItem value="15">Hasta 15 km</MenuItem>
+            <MenuItem value="25">Hasta 25 km (Mi ciudad)</MenuItem>
+            <MenuItem value="all">Todos sin límite</MenuItem>
+          </TextField>
+        )}
       </Box>
 
       {/* Grid */}
@@ -112,13 +181,13 @@ export const SightingsPage: React.FC<SightingsPageProps> = ({ onOpenQuickReport 
         <Box display="flex" justifyContent="center" py={8}>
           <CircularProgress />
         </Box>
-      ) : sightings.length === 0 ? (
+      ) : displayedSightings.length === 0 ? (
         <Typography variant="body1" color="text.secondary" textAlign="center" py={6}>
-          No se encontraron reportes con los filtros seleccionados.
+          No hay avistamientos activos en tu zona con los filtros seleccionados.
         </Typography>
       ) : (
         <Grid container spacing={3}>
-          {sightings.map((s) => (
+          {displayedSightings.map((s) => (
             <Grid item xs={12} sm={6} md={4} key={s.id}>
               <Card sx={{ borderRadius: 3, height: '100%', display: 'flex', flexDirection: 'column' }}>
                 <CardMedia
@@ -129,7 +198,7 @@ export const SightingsPage: React.FC<SightingsPageProps> = ({ onOpenQuickReport 
                   sx={{ objectFit: 'cover' }}
                 />
                 <CardContent sx={{ flexGrow: 1 }}>
-                  <Stack direction="row" spacing={1} mb={1}>
+                  <Stack direction="row" spacing={1} mb={1} flexWrap="wrap" gap={0.5}>
                     <Chip
                       label={s.species === 'dog' ? '🐶 Perro' : s.species === 'cat' ? '🐱 Gato' : '🐾 Mascota'}
                       size="small"
@@ -176,6 +245,7 @@ export const SightingsPage: React.FC<SightingsPageProps> = ({ onOpenQuickReport 
                       variant="outlined"
                       startIcon={<PhoneIcon />}
                       href={`tel:${s.contactPhone}`}
+                      sx={{ minHeight: 44 }}
                     >
                       Llamar a Quien Vio la Mascota
                     </Button>

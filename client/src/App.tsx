@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Box } from '@mui/material';
 import { AppThemeProvider } from './theme/ThemeContext';
@@ -10,14 +10,16 @@ import { QuickSightingDialog } from './components/Pets/QuickSightingDialog';
 import { MapPage } from './pages/MapPage';
 import { MyPetsPage } from './pages/MyPetsPage';
 import { SightingsPage } from './pages/SightingsPage';
-import { VeterinariesPage } from './pages/VeterinariesPage';
 import { PricingPlansPage } from './pages/PricingPlansPage';
 import { PetPublicProfilePage } from './pages/PetPublicProfilePage';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
-import { Sighting } from './types';
+import { Sighting, LostRadarPet } from './types';
+import { api } from './services/api';
+import { socket } from './services/socket';
+import { calculateDistanceKm } from './services/geoService';
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, loading } = useAuth();
@@ -36,12 +38,94 @@ const StaffRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 };
 
 function AppContent() {
+  const { user } = useAuth();
   const [quickReportOpen, setQuickReportOpen] = useState(false);
   const [lastReportedSighting, setLastReportedSighting] = useState<Sighting | null>(null);
+  const [sightingsList, setSightingsList] = useState<Sighting[]>([]);
+  const [lostPetsList, setLostPetsList] = useState<LostRadarPet[]>([]);
+  const [detectedCoords, setDetectedCoords] = useState<{ lat: number; lng: number } | null>(null);
+
+  const activeAnchorCoords =
+    detectedCoords ||
+    (user?.homeLatitude !== undefined && user?.homeLongitude !== undefined
+      ? { lat: user.homeLatitude, lng: user.homeLongitude }
+      : null);
+
+  const fetchAlertCounts = useCallback(async () => {
+    try {
+      const [sightingsRes, radarRes] = await Promise.all([
+        api.get('/sightings'),
+        api.get('/pets/radar-active'),
+      ]);
+      setSightingsList(sightingsRes.data.sightings || []);
+      setLostPetsList(radarRes.data.radarPets || []);
+    } catch {
+      // Silent background sync for navbar counter
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchAlertCounts();
+
+    const handleSightingNew = (newSighting: Sighting) => {
+      setSightingsList((prev) => [newSighting, ...prev.filter((s) => s.id !== newSighting.id)]);
+    };
+
+    const handleRadarWave = (payload: any) => {
+      if ((payload.type === 'sighting' || payload.type === 'perimeter_escape') && payload.data) {
+        setSightingsList((prev) => [payload.data, ...prev.filter((s) => s.id !== payload.data.id)]);
+      } else if (payload.type === 'lost_pet' && payload.data) {
+        void fetchAlertCounts();
+      }
+    };
+
+    socket.on('sighting:new', handleSightingNew);
+    socket.on('radar:wave', handleRadarWave);
+
+    return () => {
+      socket.off('sighting:new', handleSightingNew);
+      socket.off('radar:wave', handleRadarWave);
+    };
+  }, [fetchAlertCounts]);
+
+  // Passive GPS detection if user already granted permission and has no home coords
+  useEffect(() => {
+    if (!user?.homeLatitude && navigator.permissions && navigator.geolocation) {
+      navigator.permissions
+        .query({ name: 'geolocation' })
+        .then((res) => {
+          if (res.state === 'granted') {
+            navigator.geolocation.getCurrentPosition(
+              (pos) => {
+                setDetectedCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+              },
+              () => {}
+            );
+          }
+        })
+        .catch(() => {});
+    }
+  }, [user?.homeLatitude]);
+
+  // Count real active alerts near the user's region/city (50 km) when anchored, or total active if unanchored
+  const localSightingsCount = activeAnchorCoords
+    ? sightingsList.filter(
+        (s) => calculateDistanceKm(activeAnchorCoords.lat, activeAnchorCoords.lng, s.latitude, s.longitude) <= 50
+      ).length
+    : sightingsList.length;
+
+  const localLostCount = activeAnchorCoords
+    ? lostPetsList.filter(
+        (p) =>
+          calculateDistanceKm(activeAnchorCoords.lat, activeAnchorCoords.lng, p.centerLatitude, p.centerLongitude) <= 50
+      ).length
+    : lostPetsList.length;
+
+  const realActiveCount = localSightingsCount + localLostCount;
 
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
-      <Navbar onOpenQuickReport={() => setQuickReportOpen(true)} />
+      <Navbar onOpenQuickReport={() => setQuickReportOpen(true)} activeLostCount={realActiveCount} />
       <ProximityAlertSnackbar />
 
       <Box component="main" sx={{ flexGrow: 1 }}>
@@ -52,11 +136,20 @@ function AppContent() {
               <MapPage
                 onOpenQuickReport={() => setQuickReportOpen(true)}
                 lastReportedSighting={lastReportedSighting}
+                onActiveCoordsChange={setDetectedCoords}
               />
             }
           />
-          <Route path="/sightings" element={<SightingsPage onOpenQuickReport={() => setQuickReportOpen(true)} />} />
-          <Route path="/veterinaries" element={<VeterinariesPage />} />
+          <Route
+            path="/sightings"
+            element={
+              <SightingsPage
+                onOpenQuickReport={() => setQuickReportOpen(true)}
+                lastReportedSighting={lastReportedSighting}
+              />
+            }
+          />
+          <Route path="/veterinaries" element={<Navigate to="/" replace />} />
           <Route path="/pricing" element={<PricingPlansPage />} />
           {/* Public Smart QR Emergency Profile */}
           <Route path="/p/:petId" element={<PetPublicProfilePage />} />
@@ -98,6 +191,7 @@ function AppContent() {
         onSightingCreated={(newSighting) => {
           if (newSighting) {
             setLastReportedSighting(newSighting);
+            setSightingsList((prev) => [newSighting, ...prev.filter((s) => s.id !== newSighting.id)]);
           }
         }}
       />

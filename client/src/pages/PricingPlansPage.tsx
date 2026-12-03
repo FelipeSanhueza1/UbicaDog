@@ -13,19 +13,14 @@ import {
   ListItemIcon,
   ListItemText,
   Chip,
-  Tabs,
-  Tab,
   Alert,
   CircularProgress,
-  Stack,
   Divider,
 } from '@mui/material';
 import {
   CheckCircle as CheckIcon,
-  Star as StarIcon,
-  Pets as PetIcon,
-  Store as StoreIcon,
   CreditCard as CardIcon,
+  QrCode2 as QrIcon,
 } from '@mui/icons-material';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -34,7 +29,6 @@ import { SubscriptionPlan } from '../types';
 export const PricingPlansPage: React.FC = () => {
   const { user, refreshUser } = useAuth();
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
-  const [tabIndex, setTabIndex] = useState<number>(0); // 0: Dueños de Mascotas, 1: Tiendas y Comercios
   const [loading, setLoading] = useState(true);
   const [subscribingId, setSubscribingId] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -114,53 +108,24 @@ export const PricingPlansPage: React.FC = () => {
     }
   };
 
-  const ownerPlans = plans.filter((p) => p.target === 'owner');
-  const storePlans = plans.filter((p) => p.target === 'store');
-
-  const displayedPlans = tabIndex === 0 ? ownerPlans : storePlans;
+  const displayedPlans = plans.filter((p) => p.target === 'owner');
 
   return (
     <Container maxWidth="lg" sx={{ py: 6 }}>
       {/* Title */}
       <Box textAlign="center" mb={5}>
         <Chip
-          label="100% Sin Publicidad Invasiva • Modelo por Suscripción"
+          label="100% Enfoque en Rescate • Modelo por Suscripción y Placa QR"
           color="primary"
           variant="outlined"
           sx={{ fontWeight: 800, mb: 2 }}
         />
         <Typography variant="h3" fontWeight="900" gutterBottom>
-          Planes y Suscripciones UbicaDog
+          Planes y Protección UbicaDog
         </Typography>
         <Typography variant="h6" color="text.secondary" sx={{ maxWidth: 650, mx: 'auto', fontWeight: 500 }}>
-          Mantén a tus mascotas protegidas con beneficios avanzados o impulsa tu local comercial en el mapa de la comunidad.
+          Mantén a tus mascotas protegidas con radar en tiempo real, perímetro seguro de hogar y alertas instantáneas.
         </Typography>
-
-        {/* Tab switch between Owner vs Store */}
-        <Box display="flex" justifyContent="center" mt={4}>
-          <Tabs
-            value={tabIndex}
-            onChange={(_, val) => setTabIndex(val)}
-            sx={{
-              bgcolor: 'action.hover',
-              p: 0.5,
-              borderRadius: 3,
-            }}
-          >
-            <Tab
-              icon={<PetIcon />}
-              iconPosition="start"
-              label="Para Dueños de Mascotas"
-              sx={{ fontWeight: 800, borderRadius: 2 }}
-            />
-            <Tab
-              icon={<StoreIcon />}
-              iconPosition="start"
-              label="Para Tiendas y Locales de Mascotas"
-              sx={{ fontWeight: 800, borderRadius: 2 }}
-            />
-          </Tabs>
-        </Box>
       </Box>
 
       {successMsg && (
@@ -289,20 +254,18 @@ export const PricingPlansPage: React.FC = () => {
         </Grid>
       )}
 
-      {/* Commercial FAQ / Explanation of $5.000 vs $10.000 Tiers */}
-      {tabIndex === 1 && (
-        <Box mt={6} p={3} bgcolor="action.hover" borderRadius={3}>
+      {/* Individual QR Plate Info Card */}
+      <Box mt={6} p={3} bgcolor="action.hover" borderRadius={3} display="flex" alignItems="center" gap={2} flexWrap="wrap">
+        <QrIcon color="primary" fontSize="large" />
+        <Box flex={1} minWidth={240}>
           <Typography variant="subtitle1" fontWeight="800" gutterBottom>
-            ¿Cuál es la diferencia entre el Plan Básico ($5.000) y Premium ($10.000)?
-          </Typography>
-          <Typography variant="body2" color="text.secondary" paragraph>
-            • <strong>Plan Básico ($5.000 CLP/mes)</strong>: Tu tienda aparece con pin azul en el mapa con ficha de contacto y un catálogo esencial de hasta 5 artículos.
+            ¿Solo quieres la Placa QR para una mascota sin pagar mensualidad?
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            • <strong>Plan Premium ($10.000 CLP/mes)</strong>: Tu tienda resalta con un <strong>halo dorado y logo en el mapa</strong>, catálogo sin límites, y puedes emitir <strong>cupones de descuento geolocalizados</strong> que alertan a los usuarios cuando están cerca de tu local.
+            Desde <strong>Mis Mascotas</strong> puedes activar la <strong>Placa Oficial QR ($4.500 CLP pago único)</strong> para tu mascota, desbloqueando el archivo imprimible de grabado y el <strong>Perímetro Seguro de Hogar (150m)</strong> con alertas de fuga en vivo.
           </Typography>
         </Box>
-      )}
+      </Box>
     </Container>
   );
 };

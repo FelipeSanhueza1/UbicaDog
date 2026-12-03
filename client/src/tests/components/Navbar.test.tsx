@@ -7,7 +7,25 @@ import { AuthProvider } from '../../context/AuthContext';
 import { Navbar } from '../../components/Navbar';
 
 describe('Navbar Component', () => {
-  it('should render brand logo, navigation buttons and emergency action', () => {
+  it('should render brand logo, navigation buttons and emergency action without hardcoded phantom badge', () => {
+    render(
+      <AppThemeProvider>
+        <AuthProvider>
+          <BrowserRouter>
+            <Navbar onOpenQuickReport={() => {}} />
+          </BrowserRouter>
+        </AuthProvider>
+      </AppThemeProvider>
+    );
+
+    expect(screen.getByText(/Ubica/i)).toBeInTheDocument();
+    expect(screen.getByText(/Dog/i)).toBeInTheDocument();
+    expect(screen.getByText(/Reportar Callejero/i)).toBeInTheDocument();
+    expect(screen.queryByText('2')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Veterinarias/i)).not.toBeInTheDocument();
+  });
+
+  it('should render dynamic activeLostCount badge when alerts exist', () => {
     render(
       <AppThemeProvider>
         <AuthProvider>
@@ -18,8 +36,6 @@ describe('Navbar Component', () => {
       </AppThemeProvider>
     );
 
-    expect(screen.getByText(/Ubica/i)).toBeInTheDocument();
-    expect(screen.getByText(/Dog/i)).toBeInTheDocument();
-    expect(screen.getByText(/Reportar Callejero/i)).toBeInTheDocument();
+    expect(screen.getByText('3')).toBeInTheDocument();
   });
 });
