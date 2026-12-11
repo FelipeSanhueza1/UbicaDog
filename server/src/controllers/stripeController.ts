@@ -14,9 +14,13 @@ export async function createCheckoutSession(req: AuthenticatedRequest, res: Resp
     const selectedTier = (tier || type || 'pro_owner') as SubscriptionTier;
     const defaultAmounts: Record<string, number> = {
       pro_owner: 2990,
+      pro_annual: 24990,
+      family_pack: 4990,
       store_basic: 5000,
       store_premium: 10000,
-      boost: 3000,
+      red_alert_72h: 1990,
+      flyer: 990,
+      boost: 1990,
     };
 
     const parsedAmount = Number(amount) || defaultAmounts[selectedTier] || 5000;
@@ -93,14 +97,24 @@ export async function handleStripeWebhook(req: Request, res: Response) {
         const userId = session.metadata?.userId;
         const tier = (session.metadata?.tier || session.metadata?.type) as SubscriptionTier;
 
-        if (userId && tier && ['pro_owner', 'store_basic', 'store_premium'].includes(tier)) {
+        if (
+          userId &&
+          tier &&
+          ['pro_owner', 'pro_annual', 'family_pack', 'store_basic', 'store_premium'].includes(tier)
+        ) {
           const user = await prisma.user.findUnique({ where: { id: userId } });
           if (user) {
             const subRecordId = `sub_${session.id}`;
-            const periodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-            const priceClp =
-              session.amount_total ||
-              (tier === 'pro_owner' ? 2990 : tier === 'store_basic' ? 5000 : 10000);
+            const durationDays = tier === 'pro_annual' ? 365 : 30;
+            const periodEnd = new Date(Date.now() + durationDays * 24 * 60 * 60 * 1000);
+            const tierDefaultPrices: Record<string, number> = {
+              pro_owner: 2990,
+              pro_annual: 24990,
+              family_pack: 4990,
+              store_basic: 5000,
+              store_premium: 10000,
+            };
+            const priceClp = session.amount_total || tierDefaultPrices[tier] || 2990;
 
             await prisma.$transaction([
               prisma.user.update({

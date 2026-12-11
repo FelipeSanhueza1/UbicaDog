@@ -16,11 +16,14 @@ import {
   Alert,
   CircularProgress,
   Divider,
+  Stack,
 } from '@mui/material';
 import {
   CheckCircle as CheckIcon,
   CreditCard as CardIcon,
   QrCode2 as QrIcon,
+  LocalFireDepartment as FireIcon,
+  AutoAwesome as FlyerIcon,
 } from '@mui/icons-material';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -111,11 +114,11 @@ export const PricingPlansPage: React.FC = () => {
   const displayedPlans = plans.filter((p) => p.target === 'owner');
 
   return (
-    <Container maxWidth="lg" sx={{ py: 6 }}>
+    <Container maxWidth="xl" sx={{ py: 6 }}>
       {/* Title */}
       <Box textAlign="center" mb={5}>
         <Chip
-          label="100% Enfoque en Rescate • Modelo por Suscripción y Placa QR"
+          label="100% Enfoque en Rescate • Suscripciones y Pases de Emergencia"
           color="primary"
           variant="outlined"
           sx={{ fontWeight: 800, mb: 2 }}
@@ -123,8 +126,8 @@ export const PricingPlansPage: React.FC = () => {
         <Typography variant="h3" fontWeight="900" gutterBottom>
           Planes y Protección UbicaDog
         </Typography>
-        <Typography variant="h6" color="text.secondary" sx={{ maxWidth: 650, mx: 'auto', fontWeight: 500 }}>
-          Mantén a tus mascotas protegidas con radar en tiempo real, perímetro seguro de hogar y alertas instantáneas.
+        <Typography variant="h6" color="text.secondary" sx={{ maxWidth: 680, mx: 'auto', fontWeight: 500 }}>
+          Mantén a tus mascotas seguras con Radio Hogar Verde (150m), Placas QR inteligentes, alertas familiares simultáneas y ondas de rescate prioritarias.
         </Typography>
       </Box>
 
@@ -140,18 +143,18 @@ export const PricingPlansPage: React.FC = () => {
         </Alert>
       )}
 
-      {/* Plans Grid */}
+      {/* Subscription Plans Grid */}
       {loading ? (
         <Box display="flex" justifyContent="center" py={6}>
           <CircularProgress />
         </Box>
       ) : (
-        <Grid container spacing={4} justifyContent="center" alignItems="stretch">
+        <Grid container spacing={3} justifyContent="center" alignItems="stretch">
           {displayedPlans.map((plan) => {
             const isCurrent = user?.subscriptionTier === plan.id;
 
             return (
-              <Grid item xs={12} md={displayedPlans.length === 2 ? 6 : 4} key={plan.id}>
+              <Grid item xs={12} sm={6} lg={3} key={plan.id}>
                 <Card
                   sx={{
                     borderRadius: 4,
@@ -161,8 +164,7 @@ export const PricingPlansPage: React.FC = () => {
                     position: 'relative',
                     border: plan.popular ? '2px solid #2563EB' : '1px solid',
                     borderColor: plan.popular ? 'primary.main' : 'divider',
-                    boxShadow: plan.popular ? '0 12px 32px rgba(37, 99, 235, 0.15)' : 'none',
-                    transform: plan.popular ? 'scale(1.02)' : 'none',
+                    boxShadow: plan.popular ? '0 12px 32px rgba(37, 99, 235, 0.16)' : 'none',
                   }}
                 >
                   {plan.popular && (
@@ -170,14 +172,14 @@ export const PricingPlansPage: React.FC = () => {
                       sx={{
                         position: 'absolute',
                         top: 0,
-                        right: 24,
+                        right: 20,
                         bgcolor: 'primary.main',
                         color: 'white',
-                        px: 2,
-                        py: 0.5,
+                        px: 1.5,
+                        py: 0.4,
                         borderBottomLeftRadius: 8,
                         borderBottomRightRadius: 8,
-                        fontSize: '0.75rem',
+                        fontSize: '0.7rem',
                         fontWeight: 800,
                         textTransform: 'uppercase',
                         letterSpacing: 0.5,
@@ -187,18 +189,28 @@ export const PricingPlansPage: React.FC = () => {
                     </Box>
                   )}
 
-                  <CardContent sx={{ p: 4, flexGrow: 1 }}>
-                    <Typography variant="overline" color="text.secondary" fontWeight="700">
-                      {plan.target === 'owner' ? 'MEMBRESÍA FAMILIAR' : 'PLAN COMERCIAL'}
-                    </Typography>
+                  <CardContent sx={{ p: 3.5, flexGrow: 1 }}>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.5} gap={1}>
+                      <Typography variant="overline" color="text.secondary" fontWeight="700">
+                        {plan.id === 'family_pack' ? 'HOGAR MÚLTIPLE' : 'MEMBRESÍA TUTOR'}
+                      </Typography>
+                      {plan.savingsBadge && (
+                        <Chip
+                          label={plan.savingsBadge}
+                          size="small"
+                          color="success"
+                          sx={{ fontWeight: 800, fontSize: '0.7rem', height: 22 }}
+                        />
+                      )}
+                    </Stack>
 
                     <Typography variant="h5" fontWeight="900" gutterBottom>
                       {plan.name}
                     </Typography>
 
                     {/* Price Tag */}
-                    <Box my={2.5}>
-                      <Typography variant="h3" fontWeight="900" color="primary.main" component="span">
+                    <Box my={2}>
+                      <Typography variant="h4" fontWeight="900" color="primary.main" component="span">
                         {plan.priceLabel}
                       </Typography>
                     </Box>
@@ -208,8 +220,8 @@ export const PricingPlansPage: React.FC = () => {
                     {/* Benefits List */}
                     <List sx={{ p: 0 }}>
                       {plan.benefits.map((b, idx) => (
-                        <ListItem key={idx} disableGutters sx={{ py: 1 }}>
-                          <ListItemIcon sx={{ minWidth: 32 }}>
+                        <ListItem key={idx} disableGutters sx={{ py: 0.8, alignItems: 'flex-start' }}>
+                          <ListItemIcon sx={{ minWidth: 28, mt: 0.3 }}>
                             <CheckIcon color="primary" fontSize="small" />
                           </ListItemIcon>
                           <ListItemText
@@ -221,7 +233,7 @@ export const PricingPlansPage: React.FC = () => {
                     </List>
                   </CardContent>
 
-                  <CardActions sx={{ p: 4, pt: 0 }}>
+                  <CardActions sx={{ p: 3.5, pt: 0 }}>
                     <Button
                       fullWidth
                       size="large"
@@ -236,15 +248,15 @@ export const PricingPlansPage: React.FC = () => {
                           <CardIcon />
                         )
                       }
-                      sx={{ py: 1.4, fontWeight: 800, borderRadius: 2 }}
+                      sx={{ py: 1.3, minHeight: 46, fontWeight: 800, borderRadius: 2 }}
                     >
                       {isCurrent
                         ? 'Tu Plan Actual'
                         : subscribingId === plan.id
-                        ? 'Procesando Stripe...'
+                        ? 'Procesando...'
                         : plan.priceClp === 0
                         ? 'Comenzar Gratis'
-                        : `Suscribirme por ${plan.priceLabel}`}
+                        : `Elegir ${plan.priceLabel}`}
                     </Button>
                   </CardActions>
                 </Card>
@@ -254,17 +266,67 @@ export const PricingPlansPage: React.FC = () => {
         </Grid>
       )}
 
-      {/* Individual QR Plate Info Card */}
-      <Box mt={6} p={3} bgcolor="action.hover" borderRadius={3} display="flex" alignItems="center" gap={2} flexWrap="wrap">
-        <QrIcon color="primary" fontSize="large" />
-        <Box flex={1} minWidth={240}>
-          <Typography variant="subtitle1" fontWeight="800" gutterBottom>
-            ¿Solo quieres la Placa QR para una mascota sin pagar mensualidad?
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            Desde <strong>Mis Mascotas</strong> puedes activar la <strong>Placa Oficial QR ($4.500 CLP pago único)</strong> para tu mascota, desbloqueando el archivo imprimible de grabado y el <strong>Perímetro Seguro de Hogar (150m)</strong> con alertas de fuga en vivo.
-          </Typography>
-        </Box>
+      {/* One-Time Products & Emergency Add-ons Section */}
+      <Box mt={7}>
+        <Typography variant="h5" fontWeight="800" textAlign="center" gutterBottom>
+          Compras Únicas y Pases de Emergencia (Sin Mensualidad)
+        </Typography>
+        <Typography variant="body2" color="text.secondary" textAlign="center" mb={3}>
+          Disponibles directamente desde la tarjeta de cada mascota en <strong>Mis Mascotas</strong>.
+        </Typography>
+
+        <Grid container spacing={3}>
+          <Grid item xs={12} md={4}>
+            <Card variant="outlined" sx={{ borderRadius: 3, height: '100%' }}>
+              <CardContent sx={{ p: 3 }}>
+                <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
+                  <QrIcon color="primary" fontSize="large" />
+                  <Chip label="$4.500 o $7.990 CLP" color="primary" size="small" sx={{ fontWeight: 800 }} />
+                </Stack>
+                <Typography variant="subtitle1" fontWeight="800" gutterBottom>
+                  Placa QR Oficial + Radio Hogar Verde
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  <strong>$4.500 CLP</strong> kit digital de descarga inmediata o <strong>$7.990 CLP</strong> con envío a domicilio de placa metálica grabada. Una vez descargado el QR, desbloquea el botón <strong>"Activar radio hogar"</strong> (150m).
+                </Typography>
+              </CardContent>
+            </Card>
+          </Grid>
+
+          <Grid item xs={12} md={4}>
+            <Card variant="outlined" sx={{ borderRadius: 3, height: '100%' }}>
+              <CardContent sx={{ p: 3 }}>
+                <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
+                  <FireIcon color="error" fontSize="large" />
+                  <Chip label="$1.990 CLP (Pago único)" color="error" size="small" sx={{ fontWeight: 800 }} />
+                </Stack>
+                <Typography variant="subtitle1" fontWeight="800" gutterBottom>
+                  Pase Impulso "Alerta Roja 72 Horas"
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  En caso de extravío crítico, destaca el pin de tu mascota con borde rojo pulsante en primer lugar por 72 horas y envía una alerta Push masiva en un radio de 5 km.
+                </Typography>
+              </CardContent>
+            </Card>
+          </Grid>
+
+          <Grid item xs={12} md={4}>
+            <Card variant="outlined" sx={{ borderRadius: 3, height: '100%' }}>
+              <CardContent sx={{ p: 3 }}>
+                <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
+                  <FlyerIcon color="secondary" fontSize="large" />
+                  <Chip label="$990 CLP (Gratis en Pro)" color="secondary" size="small" sx={{ fontWeight: 800 }} />
+                </Stack>
+                <Typography variant="subtitle1" fontWeight="800" gutterBottom>
+                  Afiche / Flyer Automático en 1 Clic
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  Genera al instante una imagen PNG vertical lista para Historias de Instagram y Estados de WhatsApp, más un cartel A4 imprimible con QR grande y tiras recortables de teléfono.
+                </Typography>
+              </CardContent>
+            </Card>
+          </Grid>
+        </Grid>
       </Box>
     </Container>
   );

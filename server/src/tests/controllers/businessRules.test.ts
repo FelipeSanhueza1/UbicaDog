@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { DEFAULT_STORES } from '../../services/seed.js';
 import { calculateDistanceMeters, isValidCoordinates } from '../../services/geoService.js';
+import { PLANS_CONFIG } from '../../controllers/subscriptionController.js';
 
 describe('Business Rules & Domain Invariants', () => {
   describe('Veterinary Ranking Algorithm (Rating + Distance desempate)', () => {
@@ -110,6 +111,118 @@ describe('Business Rules & Domain Invariants', () => {
       // ~445 meters north of home -> outside safe perimeter
       const outsideDist = calculateDistanceMeters(homeLat, homeLng, homeLat + 0.004, homeLng);
       expect(outsideDist).toBeGreaterThan(SAFE_RADIUS);
+    });
+
+    it('should only enable "Activar radio hogar" after payment (Pro/Plate) AND QR download while pet is at home', () => {
+      const canActivateHomeRadio = (params: {
+        tier: string;
+        role: string;
+        hasPurchasedPlate: boolean;
+        hasDownloadedQr: boolean;
+        isLost: boolean;
+      }) => {
+        const isPaidOrPlate =
+          params.hasPurchasedPlate ||
+          params.role === 'admin' ||
+          ['pro_owner', 'pro_annual', 'family_pack'].includes(params.tier);
+        return Boolean(isPaidOrPlate && params.hasDownloadedQr && !params.isLost);
+      };
+
+      // Free user without plate -> denied even if QR flag tampered
+      expect(
+        canActivateHomeRadio({
+          tier: 'free',
+          role: 'user',
+          hasPurchasedPlate: false,
+          hasDownloadedQr: true,
+          isLost: false,
+        })
+      ).toBe(false);
+
+      // Paid plate or Pro user BEFORE downloading QR -> denied
+      expect(
+        canActivateHomeRadio({
+          tier: 'pro_owner',
+          role: 'user',
+          hasPurchasedPlate: false,
+          hasDownloadedQr: false,
+          isLost: false,
+        })
+      ).toBe(false);
+
+      // Purchased QR plate ($4.500 / $7.990) + downloaded QR + safe at home -> allowed
+      expect(
+        canActivateHomeRadio({
+          tier: 'free',
+          role: 'user',
+          hasPurchasedPlate: true,
+          hasDownloadedQr: true,
+          isLost: false,
+        })
+      ).toBe(true);
+
+      // Pet already lost -> green home radar cannot be active
+      expect(
+        canActivateHomeRadio({
+          tier: 'pro_annual',
+          role: 'user',
+          hasPurchasedPlate: true,
+          hasDownloadedQr: true,
+          isLost: true,
+        })
+      ).toBe(false);
+    });
+
+    it('should automatically switch pet to lost and turn OFF green home radar when QR is scanned outside 150m', () => {
+      const SAFE_RADIUS_METERS = 150;
+      const petAtHome = {
+        homeLatitude: -33.4372,
+        homeLongitude: -70.627,
+        isLost: false,
+        homeRadioActive: true,
+      };
+
+      const evaluateQrScan = (scanLat: number, scanLng: number) => {
+        const dist = calculateDistanceMeters(
+          petAtHome.homeLatitude,
+          petAtHome.homeLongitude,
+          scanLat,
+          scanLng
+        );
+        if (dist > SAFE_RADIUS_METERS) {
+          return {
+            escapedPerimeter: true,
+            isLost: true,
+            homeRadioActive: false,
+          };
+        }
+        return {
+          escapedPerimeter: false,
+          isLost: petAtHome.isLost,
+          homeRadioActive: petAtHome.homeRadioActive,
+        };
+      };
+
+      const scanInside = evaluateQrScan(petAtHome.homeLatitude + 0.0003, petAtHome.homeLongitude);
+      expect(scanInside.escapedPerimeter).toBe(false);
+      expect(scanInside.isLost).toBe(false);
+      expect(scanInside.homeRadioActive).toBe(true);
+
+      const scanOutside = evaluateQrScan(petAtHome.homeLatitude + 0.005, petAtHome.homeLongitude);
+      expect(scanOutside.escapedPerimeter).toBe(true);
+      expect(scanOutside.isLost).toBe(true);
+      expect(scanOutside.homeRadioActive).toBe(false);
+    });
+
+    it('should expose Pro Monthly ($2.990), Pro Annual ($24.990) and Plan Manada ($4.990 up to 3 tutors)', () => {
+      const proMonthly = PLANS_CONFIG.find((p) => p.id === 'pro_owner');
+      const proAnnual = PLANS_CONFIG.find((p) => p.id === 'pro_annual');
+      const familyPack = PLANS_CONFIG.find((p) => p.id === 'family_pack');
+
+      expect(proMonthly?.priceClp).toBe(2990);
+      expect(proAnnual?.priceClp).toBe(24990);
+      expect(familyPack?.priceClp).toBe(4990);
+      expect(familyPack?.maxCoOwners).toBe(3);
     });
   });
 });

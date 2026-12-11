@@ -23,6 +23,7 @@ import {
 } from '@mui/icons-material';
 import { api } from '../services/api';
 import { reverseGeocode } from '../services/geoService';
+import { PetPhotoFrame } from '../components/Common/PetPhotoFrame';
 
 export const PetPublicProfilePage: React.FC = () => {
   const { petId } = useParams<{ petId: string }>();
@@ -135,13 +136,8 @@ export const PetPublicProfilePage: React.FC = () => {
           </Typography>
         </Box>
 
-        {/* Pet Photo */}
-        <Box
-          component="img"
-          src={pet.photoUrl}
-          alt={pet.name}
-          sx={{ width: '100%', height: 260, objectFit: 'cover' }}
-        />
+        {/* Pet Photo (Full uncropped aspect-aware frame) */}
+        <PetPhotoFrame src={pet.photoUrl} alt={pet.name} height={270} />
 
         <Box p={3}>
           <Box display="flex" justifyContent="space-between" alignItems="center" mb={1}>

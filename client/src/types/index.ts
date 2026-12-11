@@ -3,7 +3,13 @@ export type Species = 'dog' | 'cat' | 'other';
 export type PetSize = 'small' | 'medium' | 'large';
 export type CollarStatus = 'with_collar' | 'no_collar' | 'unknown';
 export type AnimalCondition = 'healthy' | 'injured' | 'scared' | 'wandering';
-export type SubscriptionTier = 'free' | 'pro_owner' | 'store_basic' | 'store_premium';
+export type SubscriptionTier =
+  | 'free'
+  | 'pro_owner'
+  | 'pro_annual'
+  | 'family_pack'
+  | 'store_basic'
+  | 'store_premium';
 
 export interface User {
   id: string;
@@ -54,6 +60,14 @@ export interface Pet {
   medicalRecord?: PetMedicalRecord;
   qrCodeUrl?: string;
   hasPurchasedPlate?: boolean;
+  hasPhysicalPlateOrder?: boolean;
+  plateShippingAddress?: string;
+  hasDownloadedQr?: boolean;
+  homeRadioActive?: boolean;
+  redAlertUntil?: string;
+  isRedAlertActive?: boolean;
+  hasPurchasedFlyer?: boolean;
+  coOwnerEmails?: string[];
   radar?: PetRadar;
   createdAt: string;
 }
@@ -74,6 +88,8 @@ export interface LostRadarPet {
   collarDetails?: string;
   rewardAmount?: number;
   ownerId: string;
+  isRedAlertActive?: boolean;
+  redAlertUntil?: string;
 }
 
 export interface Sighting {
@@ -166,7 +182,9 @@ export interface SubscriptionPlan {
   priceClp: number;
   priceLabel: string;
   popular?: boolean;
+  savingsBadge?: string;
   benefits: string[];
   maxPets?: number;
+  maxCoOwners?: number;
   maxProducts?: number;
 }

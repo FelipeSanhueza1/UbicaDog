@@ -79,6 +79,14 @@ export function mapPet(row: PrismaPet): Pet {
     },
     qrCodeUrl: row.qrCodeUrl ?? undefined,
     hasPurchasedPlate: row.hasPurchasedPlate,
+    hasPhysicalPlateOrder: row.hasPhysicalPlateOrder,
+    plateShippingAddress: row.plateShippingAddress ?? undefined,
+    hasDownloadedQr: row.hasDownloadedQr,
+    homeRadioActive: row.homeRadioActive,
+    redAlertUntil: row.redAlertUntil ? row.redAlertUntil.toISOString() : undefined,
+    isRedAlertActive: Boolean(row.redAlertUntil && row.redAlertUntil.getTime() > Date.now()),
+    hasPurchasedFlyer: row.hasPurchasedFlyer,
+    coOwnerEmails: row.coOwnerEmails || [],
     createdAt: row.createdAt.toISOString(),
   };
 }

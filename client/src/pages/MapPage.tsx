@@ -15,6 +15,7 @@ import {
   ListItemButton,
   ListItemText,
   CircularProgress,
+  Divider,
 } from '@mui/material';
 import {
   AddLocationAlt as ReportIcon,
@@ -25,7 +26,10 @@ import {
   Close as ClearIcon,
   Security as SecurityIcon,
   LocationOn as PinIcon,
+  Radar as RadarIcon,
+  Lock as LockIcon,
 } from '@mui/icons-material';
+import { useNavigate } from 'react-router-dom';
 import { UbicaMap } from '../components/Map/UbicaMap';
 import { api } from '../services/api';
 import { socket } from '../services/socket';
@@ -45,9 +49,11 @@ export const MapPage: React.FC<MapPageProps> = ({
   onActiveCoordsChange,
 }) => {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [sightings, setSightings] = useState<Sighting[]>([]);
   const [lostPets, setLostPets] = useState<LostRadarPet[]>([]);
   const [myPets, setMyPets] = useState<Pet[]>([]);
+  const [togglingHomePetId, setTogglingHomePetId] = useState<string | null>(null);
 
   const [speciesFilter, setSpeciesFilter] = useState<'all' | 'dog' | 'cat' | 'other'>('all');
   const [collarFilter] = useState<'all' | 'with_collar' | 'no_collar'>('all');
@@ -66,9 +72,16 @@ export const MapPage: React.FC<MapPageProps> = ({
     user?.homeLatitude && user?.homeLongitude ? { lat: user.homeLatitude, lng: user.homeLongitude } : null
   );
 
-  const isProOrAdmin =
-    (user?.subscriptionTier && user.subscriptionTier !== 'free') || user?.role === 'admin';
-  const protectedPets = myPets.filter((p) => isProOrAdmin || p.hasPurchasedPlate);
+  const isProOrAdmin = Boolean(
+    (user?.subscriptionTier && user.subscriptionTier !== 'free') || user?.role === 'admin'
+  );
+
+  // Only pets with (Pro/Annual/Manada OR Purchased QR Plate) AND downloaded QR AND not currently lost
+  const eligibleHomeRadioPets = myPets.filter(
+    (p) => !p.isLost && Boolean(p.hasDownloadedQr) && (isProOrAdmin || Boolean(p.hasPurchasedPlate))
+  );
+  const activeHomeRadioPets = eligibleHomeRadioPets.filter((p) => Boolean(p.homeRadioActive));
+
   const homeLocation =
     user?.homeLatitude !== undefined && user?.homeLongitude !== undefined
       ? {
@@ -76,8 +89,8 @@ export const MapPage: React.FC<MapPageProps> = ({
           lng: user.homeLongitude,
           address: user.homeAddress || 'Tu Hogar Registrado',
           safeRadiusMeters: 150,
-          isProtected: isProOrAdmin || protectedPets.length > 0,
-          protectedPets: protectedPets.map((p) => p.name),
+          hasActiveHomeRadio: activeHomeRadioPets.length > 0,
+          activePetNames: activeHomeRadioPets.map((p) => p.name),
         }
       : null;
 
@@ -102,6 +115,21 @@ export const MapPage: React.FC<MapPageProps> = ({
     void fetchData();
   }, [fetchData]);
 
+  const handleTogglePetHomeRadio = async (pet: Pet) => {
+    setTogglingHomePetId(pet.id);
+    try {
+      await api.patch(`/pets/${pet.id}/toggle-home-radio`);
+      await fetchData();
+      if (!pet.homeRadioActive) {
+        setFlyToCoords({ lat: pet.homeLatitude, lng: pet.homeLongitude });
+      }
+    } catch (err) {
+      console.error('Error toggling home radio from map', err);
+    } finally {
+      setTogglingHomePetId(null);
+    }
+  };
+
   // Center map automatically on user's saved Home once AuthContext finishes loading
   useEffect(() => {
     if (user?.homeLatitude !== undefined && user?.homeLongitude !== undefined) {
@@ -110,7 +138,6 @@ export const MapPage: React.FC<MapPageProps> = ({
       setFlyToCoords(coords);
       onActiveCoordsChange?.(coords);
     } else if (navigator.geolocation) {
-      // Auto-center via GPS for users without saved home address (e.g., guests or international users)
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
@@ -132,23 +159,40 @@ export const MapPage: React.FC<MapPageProps> = ({
     onActiveCoordsChange?.(coords);
   };
 
-  // Real-time socket updates for immediate sightings and radar waves
+  // Real-time socket updates for sightings, perimeter escapes (auto-off green radar -> lost pet), and home radio toggles
   useEffect(() => {
-    socket.on('sighting:new', (newSighting: Sighting) => {
+    const handleNewSighting = (newSighting: Sighting) => {
       setSightings((prev) => [newSighting, ...prev.filter((s) => s.id !== newSighting.id)]);
-    });
+    };
 
-    socket.on('radar:wave', (payload: any) => {
-      if ((payload.type === 'sighting' || payload.type === 'perimeter_escape') && payload.data) {
+    const handleRadarWave = (payload: any) => {
+      if (payload.type === 'sighting' && payload.data) {
         setSightings((prev) => [payload.data, ...prev.filter((s) => s.id !== payload.data.id)]);
-      } else if (payload.type === 'lost_pet' && payload.data) {
+      } else if (payload.type === 'perimeter_escape') {
+        if (payload.data) {
+          setSightings((prev) => [payload.data, ...prev.filter((s) => s.id !== payload.data.id)]);
+        }
+        // Refresh both lostPets and myPets so the Green Home Radar turns OFF and Red Lost Radar turns ON immediately
+        void fetchData();
+      } else if (payload.type === 'lost_pet') {
         void fetchData();
       }
-    });
+    };
+
+    const handleHomeRadioSync = () => {
+      void fetchData();
+    };
+
+    socket.on('sighting:new', handleNewSighting);
+    socket.on('radar:wave', handleRadarWave);
+    socket.on('pet:home-radio:updated', handleHomeRadioSync);
+    socket.on('pet:updated', handleHomeRadioSync);
 
     return () => {
-      socket.off('sighting:new');
-      socket.off('radar:wave');
+      socket.off('sighting:new', handleNewSighting);
+      socket.off('radar:wave', handleRadarWave);
+      socket.off('pet:home-radio:updated', handleHomeRadioSync);
+      socket.off('pet:updated', handleHomeRadioSync);
     };
   }, [fetchData]);
 
@@ -224,6 +268,7 @@ export const MapPage: React.FC<MapPageProps> = ({
       <UbicaMap
         sightings={filteredSightings}
         lostPets={filteredLostPets}
+        homeRadioPets={activeHomeRadioPets}
         homeLocation={homeLocation}
         flyToCoords={flyToCoords}
         onUserLocationFound={handleUserLocationFound}
@@ -232,9 +277,14 @@ export const MapPage: React.FC<MapPageProps> = ({
       {homeLocation && (
         <Chip
           icon={<SecurityIcon sx={{ fontSize: '15px !important' }} />}
-          label={homeLocation.isProtected ? '🛡️ Perímetro Seguro Activo (150m)' : '🏠 Hogar en Mapa'}
-          color={homeLocation.isProtected ? 'success' : 'default'}
+          label={
+            activeHomeRadioPets.length > 0
+              ? `🟢 Radio Hogar Activo (${activeHomeRadioPets.map((p) => p.name).join(', ')})`
+              : '🏠 Hogar en Mapa'
+          }
+          color={activeHomeRadioPets.length > 0 ? 'success' : 'default'}
           size="small"
+          onClick={() => setFlyToCoords({ lat: homeLocation.lat, lng: homeLocation.lng })}
           sx={{
             position: 'absolute',
             bottom: { xs: 80, sm: 24 },
@@ -356,7 +406,7 @@ export const MapPage: React.FC<MapPageProps> = ({
         )}
       </Box>
 
-      {/* Floating Control Overlay - Focused 100% on Live Radar & Lost Pets */}
+      {/* Floating Control Overlay - Live Radar, Green Home Radio & Lost Pets */}
       <Paper
         elevation={4}
         sx={{
@@ -370,8 +420,8 @@ export const MapPage: React.FC<MapPageProps> = ({
           backdropFilter: 'blur(10px)',
           backgroundColor: (theme) =>
             theme.palette.mode === 'dark' ? 'rgba(17, 24, 39, 0.94)' : 'rgba(255, 255, 255, 0.94)',
-          maxWidth: { xs: 'calc(100vw - 24px)', sm: 360 },
-          width: { xs: 'calc(100vw - 24px)', sm: 360 },
+          maxWidth: { xs: 'calc(100vw - 24px)', sm: 365 },
+          width: { xs: 'calc(100vw - 24px)', sm: 365 },
           transition: 'all 0.2s ease',
         }}
       >
@@ -456,6 +506,66 @@ export const MapPage: React.FC<MapPageProps> = ({
                 />
               ))}
             </Stack>
+
+            {/* GREEN HOME RADIO OPTION FOR REGISTERED PETS */}
+            {user && myPets.length > 0 && (
+              <>
+                <Divider sx={{ my: 1.4 }} />
+                <Typography variant="caption" fontWeight="800" color="success.main" display="block" mb={0.6}>
+                  🟢 RADIO HOGAR (MASCOTA EN CASA • 150m):
+                </Typography>
+
+                {eligibleHomeRadioPets.length > 0 ? (
+                  <Stack spacing={0.8}>
+                    {eligibleHomeRadioPets.map((pet) => (
+                      <Button
+                        key={pet.id}
+                        fullWidth
+                        size="small"
+                        color="success"
+                        variant={pet.homeRadioActive ? 'contained' : 'outlined'}
+                        disabled={togglingHomePetId === pet.id}
+                        startIcon={
+                          togglingHomePetId === pet.id ? (
+                            <CircularProgress size={15} color="inherit" />
+                          ) : (
+                            <RadarIcon fontSize="small" />
+                          )
+                        }
+                        onClick={() => handleTogglePetHomeRadio(pet)}
+                        sx={{ fontWeight: 800, minHeight: 40, fontSize: '0.78rem', justifyContent: 'flex-start' }}
+                      >
+                        {pet.homeRadioActive
+                          ? `🟢 ${pet.name} en Hogar (Radio Activo)`
+                          : `Activar radio hogar (${pet.name})`}
+                      </Button>
+                    ))}
+                  </Stack>
+                ) : myPets.some((p) => !p.isLost) ? (
+                  <Button
+                    fullWidth
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    startIcon={<LockIcon fontSize="small" />}
+                    onClick={() => navigate('/my-pets')}
+                    sx={{
+                      fontWeight: 700,
+                      minHeight: 40,
+                      fontSize: '0.75rem',
+                      textAlign: 'left',
+                      justifyContent: 'flex-start',
+                    }}
+                  >
+                    Requiere Placa QR o Plan Pro + Descargar QR
+                  </Button>
+                ) : (
+                  <Typography variant="caption" color="error.main" fontWeight="700">
+                    🚨 Radio Hogar apagado automáticamente: mascota en alerta de pérdida.
+                  </Typography>
+                )}
+              </>
+            )}
           </Box>
         </Collapse>
       </Paper>

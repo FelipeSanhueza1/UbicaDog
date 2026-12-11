@@ -20,12 +20,13 @@ import {
   Tooltip,
   Snackbar,
   Alert,
+  Chip,
 } from '@mui/material';
 import {
   MyLocation as GpsIcon,
   Phone as PhoneIcon,
 } from '@mui/icons-material';
-import { Sighting, LostRadarPet } from '../../types';
+import { Sighting, LostRadarPet, Pet } from '../../types';
 import { getUserCoordinates } from '../../services/geoService';
 import { sendUserLocation } from '../../services/socket';
 
@@ -34,13 +35,14 @@ export interface HomeLocationData {
   lng: number;
   address: string;
   safeRadiusMeters?: number;
-  isProtected?: boolean;
-  protectedPets?: string[];
+  hasActiveHomeRadio?: boolean;
+  activePetNames?: string[];
 }
 
 interface UbicaMapProps {
   sightings: Sighting[];
   lostPets: LostRadarPet[];
+  homeRadioPets?: Pet[];
   homeLocation?: HomeLocationData | null;
   onMapClick?: (lat: number, lng: number) => void;
   flyToCoords?: { lat: number; lng: number } | null;
@@ -48,12 +50,12 @@ interface UbicaMapProps {
 }
 
 // Custom DivIcons
-const createHomeIcon = (isProtected: boolean) => {
+const createHomeIcon = (hasActiveHomeRadio: boolean) => {
   return L.divIcon({
     className: 'home-pin',
     html: `
       <div style="
-        background-color: ${isProtected ? '#0D9488' : '#2563EB'};
+        background-color: ${hasActiveHomeRadio ? '#10B981' : '#2563EB'};
         width: 40px;
         height: 40px;
         border-radius: 50% 50% 50% 0;
@@ -61,7 +63,7 @@ const createHomeIcon = (isProtected: boolean) => {
         display: flex;
         align-items: center;
         justify-content: center;
-        box-shadow: 0 4px 14px rgba(13, 148, 136, 0.45);
+        box-shadow: 0 4px 14px ${hasActiveHomeRadio ? 'rgba(16, 185, 129, 0.55)' : 'rgba(37, 99, 235, 0.45)'};
         border: 2px solid white;
       ">
         <div style="transform: rotate(45deg); font-size: 20px;">
@@ -74,7 +76,50 @@ const createHomeIcon = (isProtected: boolean) => {
   });
 };
 
-const createLostPetRadarIcon = (photoUrl: string) => {
+const createHomeSafePetIcon = (photoUrl: string) => {
+  return L.divIcon({
+    className: 'home-safe-pet-marker',
+    html: `
+      <div style="
+        position: relative;
+        width: 52px;
+        height: 52px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      ">
+        <div style="
+          position: absolute;
+          width: 52px;
+          height: 52px;
+          border-radius: 50%;
+          background-color: rgba(16, 185, 129, 0.35);
+          animation: radarPulse 2.4s ease-out infinite;
+        "></div>
+        <img
+          src="${photoUrl}"
+          alt="Safe Pet"
+          style="
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            object-fit: cover;
+            border: 3px solid #10B981;
+            box-shadow: 0 3px 10px rgba(16, 185, 129, 0.55);
+            background: #0F172A;
+            position: relative;
+            z-index: 2;
+          "
+        />
+      </div>
+    `,
+    iconSize: [52, 52],
+    iconAnchor: [26, 26],
+  });
+};
+
+const createLostPetRadarIcon = (photoUrl: string, isRedAlertActive?: boolean) => {
+  const borderStyle = isRedAlertActive ? 'border: 3px solid #DC2626; box-shadow: 0 0 16px #DC2626;' : '';
   return L.divIcon({
     className: 'radar-custom-marker',
     html: `
@@ -82,7 +127,7 @@ const createLostPetRadarIcon = (photoUrl: string) => {
         <div class="radar-wave-circle"></div>
         <div class="radar-wave-circle radar-wave-circle-delay-1"></div>
         <div class="radar-wave-circle radar-wave-circle-delay-2"></div>
-        <img class="pet-avatar-pin" src="${photoUrl}" alt="Lost Pet" />
+        <img class="pet-avatar-pin" src="${photoUrl}" alt="Lost Pet" style="${borderStyle}" />
       </div>
     `,
     iconSize: [60, 60],
@@ -218,6 +263,7 @@ function LocateControl({
 export const UbicaMap: React.FC<UbicaMapProps> = ({
   sightings,
   lostPets,
+  homeRadioPets = [],
   homeLocation,
   onMapClick,
   flyToCoords,
@@ -265,70 +311,104 @@ export const UbicaMap: React.FC<UbicaMapProps> = ({
         <MapFlyController flyToCoords={flyToCoords} />
         <LocateControl onLocate={handleLocationFound} onError={(msg) => setGpsError(msg)} />
 
-        {/* 0. HOME LOCATION & SAFE GEOFENCE PERIMETER */}
+        {/* 0. USER HOME MARKER */}
         {homeLocation && (
-          <React.Fragment>
-            {homeLocation.isProtected && (
-              <Circle
-                center={[homeLocation.lat, homeLocation.lng]}
-                radius={homeLocation.safeRadiusMeters || 150}
-                pathOptions={{
-                  color: '#0D9488',
-                  fillColor: '#10B981',
-                  fillOpacity: 0.16,
-                  weight: 2.5,
-                  dashArray: '5, 5',
-                }}
-              />
-            )}
+          <Marker
+            position={[homeLocation.lat, homeLocation.lng]}
+            icon={createHomeIcon(Boolean(homeLocation.hasActiveHomeRadio))}
+          >
+            <Popup>
+              <Box p={1} sx={{ minWidth: 220 }}>
+                <Typography variant="subtitle1" fontWeight="800" color="primary.main">
+                  🏠 Tu Hogar
+                </Typography>
+                <Typography variant="caption" color="text.secondary" display="block" mb={1}>
+                  📍 {homeLocation.address}
+                </Typography>
+                {homeLocation.hasActiveHomeRadio ? (
+                  <Box
+                    p={1}
+                    borderRadius={1.5}
+                    bgcolor="rgba(16, 185, 129, 0.12)"
+                    border="1px solid #10B981"
+                  >
+                    <Typography variant="caption" fontWeight="800" color="success.main" display="block">
+                      🟢 Radio Hogar Verde Activo (150 m)
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" display="block">
+                      {homeLocation.activePetNames && homeLocation.activePetNames.length > 0
+                        ? `En el hogar: ${homeLocation.activePetNames.join(', ')}. Si abandonan esta zona, pasarán automáticamente a Mascota Perdida y este radar verde se apagará.`
+                        : 'Monitoreo perimetral activo.'}
+                    </Typography>
+                  </Box>
+                ) : (
+                  <Box
+                    p={1}
+                    borderRadius={1.5}
+                    bgcolor="rgba(37, 99, 235, 0.08)"
+                    border="1px dashed #2563EB"
+                  >
+                    <Typography variant="caption" fontWeight="700" color="primary.main" display="block">
+                      ⚪ Radio Hogar Apagado
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" display="block">
+                      Con tu Placa QR descargada (o Plan Tutor Pro), usa el botón "Activar radio hogar" para encender el perímetro verde de 150m.
+                    </Typography>
+                  </Box>
+                )}
+              </Box>
+            </Popup>
+          </Marker>
+        )}
+
+        {/* 0.5. ACTIVE GREEN HOME PRESENCE RADAR (150m) — Turns OFF automatically if pet escapes */}
+        {homeRadioPets.map((pet) => (
+          <React.Fragment key={`home-radio-${pet.id}`}>
+            <Circle
+              center={[pet.homeLatitude, pet.homeLongitude]}
+              radius={150}
+              pathOptions={{
+                color: '#059669',
+                fillColor: '#10B981',
+                fillOpacity: 0.24,
+                weight: 3,
+              }}
+            />
             <Marker
-              position={[homeLocation.lat, homeLocation.lng]}
-              icon={createHomeIcon(Boolean(homeLocation.isProtected))}
+              position={[pet.homeLatitude, pet.homeLongitude]}
+              icon={createHomeSafePetIcon(pet.photoUrl)}
             >
               <Popup>
-                <Box p={1} sx={{ minWidth: 220 }}>
-                  <Typography variant="subtitle1" fontWeight="800" color="primary.main">
-                    🏠 Tu Hogar
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary" display="block" mb={1}>
-                    📍 {homeLocation.address}
-                  </Typography>
-                  {homeLocation.isProtected ? (
-                    <Box
-                      p={1}
-                      borderRadius={1.5}
-                      bgcolor="rgba(16, 185, 129, 0.1)"
-                      border="1px solid #10B981"
-                    >
-                      <Typography variant="caption" fontWeight="800" color="success.main" display="block">
-                        🛡️ Perímetro Seguro Activo (150 m)
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary" display="block">
-                        {homeLocation.protectedPets && homeLocation.protectedPets.length > 0
-                          ? `Protegiendo a: ${homeLocation.protectedPets.join(', ')}`
-                          : 'Placa QR y collar vinculados con alerta de fuga perimetral.'}
-                      </Typography>
-                    </Box>
-                  ) : (
-                    <Box
-                      p={1}
-                      borderRadius={1.5}
-                      bgcolor="rgba(245, 158, 11, 0.1)"
-                      border="1px dashed #F59E0B"
-                    >
-                      <Typography variant="caption" fontWeight="700" color="warning.dark" display="block">
-                        🔒 Perímetro Seguro No Activado
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary" display="block">
-                        Adquiere una Placa Oficial ($4.500 CLP) o activa el Plan Pro para visualizar el radio seguro de 150m y recibir alertas de escape si tu mascota sale de la zona.
-                      </Typography>
-                    </Box>
-                  )}
-                </Box>
+                <Card sx={{ maxWidth: 260, boxShadow: 'none' }}>
+                  <CardMedia
+                    component="img"
+                    height="140"
+                    image={pet.photoUrl}
+                    alt={pet.name}
+                    sx={{ objectFit: 'contain', bgcolor: '#0F172A' }}
+                  />
+                  <CardContent sx={{ p: 1.5 }}>
+                    <Chip
+                      label="🟢 SIGUE EN EL HOGAR (150m)"
+                      color="success"
+                      size="small"
+                      sx={{ fontWeight: 800, mb: 0.8, fontSize: '0.7rem' }}
+                    />
+                    <Typography variant="subtitle1" fontWeight="800">
+                      {pet.name}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" display="block">
+                      📍 {pet.homeAddress}
+                    </Typography>
+                    <Typography variant="caption" color="success.main" fontWeight="700" display="block" mt={0.5}>
+                      Placa QR vinculada: si sale de esta zona verde pasará automáticamente a Mascota Perdida.
+                    </Typography>
+                  </CardContent>
+                </Card>
               </Popup>
             </Marker>
           </React.Fragment>
-        )}
+        ))}
 
         {/* CURRENT USER GPS POSITION MARKER */}
         {userPos && (
@@ -346,28 +426,42 @@ export const UbicaMap: React.FC<UbicaMapProps> = ({
           </Marker>
         )}
 
-        {/* 1. LOST PETS WITH EXPANDING RADAR */}
+        {/* 1. LOST PETS WITH EXPANDING RED RADAR */}
         {lostPets.map((pet) => (
           <React.Fragment key={pet.petId}>
             <Circle
               center={[pet.centerLatitude, pet.centerLongitude]}
               radius={pet.radiusMeters}
               pathOptions={{
-                color: '#EF4444',
-                fillColor: '#F97316',
-                fillOpacity: 0.12,
-                weight: 2,
-                dashArray: '6, 6',
+                color: pet.isRedAlertActive ? '#DC2626' : '#EF4444',
+                fillColor: pet.isRedAlertActive ? '#DC2626' : '#F97316',
+                fillOpacity: pet.isRedAlertActive ? 0.22 : 0.13,
+                weight: pet.isRedAlertActive ? 3.5 : 2,
+                dashArray: pet.isRedAlertActive ? undefined : '6, 6',
               }}
             />
             <Marker
               position={[pet.centerLatitude, pet.centerLongitude]}
-              icon={createLostPetRadarIcon(pet.photoUrl)}
+              icon={createLostPetRadarIcon(pet.photoUrl, pet.isRedAlertActive)}
             >
               <Popup>
                 <Card sx={{ maxWidth: 280, boxShadow: 'none' }}>
-                  <CardMedia component="img" height="130" image={pet.photoUrl} alt={pet.petName} />
+                  <CardMedia
+                    component="img"
+                    height="145"
+                    image={pet.photoUrl}
+                    alt={pet.petName}
+                    sx={{ objectFit: 'contain', bgcolor: '#0F172A' }}
+                  />
                   <CardContent sx={{ p: 1.5 }}>
+                    {pet.isRedAlertActive && (
+                      <Chip
+                        label="🔥 ALERTA ROJA 72H PRIORITARIA"
+                        color="error"
+                        size="small"
+                        sx={{ fontWeight: 800, mb: 0.8, fontSize: '0.68rem' }}
+                      />
+                    )}
                     <Typography variant="h6" fontWeight="800" color="error.main">
                       ¡{pet.petName.toUpperCase()} PERDIDO!
                     </Typography>
@@ -393,7 +487,13 @@ export const UbicaMap: React.FC<UbicaMapProps> = ({
           >
             <Popup>
               <Card sx={{ maxWidth: 280, boxShadow: 'none' }}>
-                <CardMedia component="img" height="120" image={s.photoUrl} alt="Sighting" />
+                <CardMedia
+                  component="img"
+                  height="140"
+                  image={s.photoUrl}
+                  alt="Sighting"
+                  sx={{ objectFit: 'contain', bgcolor: '#0F172A' }}
+                />
                 <CardContent sx={{ p: 1.5 }}>
                   <Typography variant="subtitle1" fontWeight="700">
                     {s.breed}
@@ -408,7 +508,7 @@ export const UbicaMap: React.FC<UbicaMapProps> = ({
                       size="small"
                       startIcon={<PhoneIcon />}
                       href={`tel:${s.contactPhone}`}
-                      sx={{ mt: 1 }}
+                      sx={{ mt: 1, minHeight: 40 }}
                     >
                       Llamar: {s.contactPhone}
                     </Button>
@@ -418,7 +518,6 @@ export const UbicaMap: React.FC<UbicaMapProps> = ({
             </Popup>
           </Marker>
         ))}
-
       </MapContainer>
     </Box>
   );

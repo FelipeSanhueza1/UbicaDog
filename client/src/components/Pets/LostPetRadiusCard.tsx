@@ -1,7 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Card,
-  CardMedia,
   CardContent,
   CardActions,
   Typography,
@@ -18,83 +17,196 @@ import {
   IconButton,
   CircularProgress,
   Alert,
-  Tooltip,
+  TextField,
+  Grid,
 } from '@mui/material';
 import {
   Warning as WarningIcon,
   CheckCircle as SafeIcon,
   Radar as RadarIcon,
-  Bolt as BoostIcon,
+  LocalFireDepartment as FireIcon,
   Home as HomeIcon,
   QrCode2 as QrIcon,
   Close as CloseIcon,
   Print as PrintIcon,
+  Download as DownloadIcon,
   Share as ShareIcon,
-  Lock as LockIcon,
   LocalHospital as VetIcon,
   Star as StarIcon,
-  ContentCopy as CopyIcon,
   ShoppingCart as BuyIcon,
   Security as SecurityIcon,
+  Edit as EditIcon,
+  AutoAwesome as FlyerIcon,
+  LocalShipping as ShippingIcon,
+  Group as GroupIcon,
+  Map as MapIcon,
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { Pet } from '../../types';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
+import { PetPhotoFrame } from '../Common/PetPhotoFrame';
 
 interface LostPetRadiusCardProps {
   pet: Pet;
   onStatusToggled: () => void;
   onBoostClick: (pet: Pet) => void;
+  onEditClick?: (pet: Pet) => void;
+  onFlyerClick?: (pet: Pet) => void;
 }
 
 export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
   pet,
   onStatusToggled,
   onBoostClick,
+  onEditClick,
+  onFlyerClick,
 }) => {
   const { user } = useAuth();
   const navigate = useNavigate();
 
-  const [loading, setLoading] = useState(false);
+  const [loadingLost, setLoadingLost] = useState(false);
+  const [loadingHomeRadio, setLoadingHomeRadio] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   const [medicalOpen, setMedicalOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  const isProOrAdmin = (user?.subscriptionTier && user.subscriptionTier !== 'free') || user?.role === 'admin';
-  const [platePurchased, setPlatePurchased] = useState(Boolean(pet.hasPurchasedPlate));
-  const isUnlocked = isProOrAdmin || platePurchased;
-  const [buyingPlate, setBuyingPlate] = useState(false);
-  const [purchaseSuccessMsg, setPurchaseSuccessMsg] = useState<string | null>(null);
+  const isProOrAdmin = Boolean(
+    (user?.subscriptionTier && user.subscriptionTier !== 'free') || user?.role === 'admin'
+  );
+  const [localPlatePurchased, setLocalPlatePurchased] = useState(false);
+  const [localQrDownloaded, setLocalQrDownloaded] = useState(false);
+  const [buyingVariant, setBuyingVariant] = useState<'digital' | 'physical' | null>(null);
+  const [downloadingQr, setDownloadingQr] = useState(false);
+  const [shippingAddress, setShippingAddress] = useState(pet.plateShippingAddress || pet.homeAddress || '');
 
-  const handlePurchasePlate = async () => {
-    setBuyingPlate(true);
+  const [cardFeedback, setCardFeedback] = useState<{
+    severity: 'success' | 'error' | 'info';
+    text: string;
+  } | null>(null);
+  const [qrDialogFeedback, setQrDialogFeedback] = useState<{
+    severity: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!shippingAddress && pet.homeAddress) {
+      setShippingAddress(pet.homeAddress);
+    }
+  }, [pet.homeAddress]);
+
+  const platePurchased = Boolean(pet.hasPurchasedPlate) || localPlatePurchased;
+  const isUnlocked = isProOrAdmin || platePurchased;
+  const qrDownloaded = Boolean(pet.hasDownloadedQr) || localQrDownloaded;
+  const canUseHomeRadio = !pet.isLost && isUnlocked && qrDownloaded;
+
+  const handlePurchasePlate = async (variant: 'digital' | 'physical') => {
+    if (variant === 'physical' && shippingAddress.trim().length < 5) {
+      setQrDialogFeedback({
+        severity: 'error',
+        text: 'Ingresa tu dirección completa (calle, número y comuna) para despachar la placa metálica.',
+      });
+      return;
+    }
+
+    setBuyingVariant(variant);
+    setQrDialogFeedback(null);
     try {
-      await api.post(`/pets/${pet.id}/purchase-plate`);
-      setPlatePurchased(true);
-      pet.hasPurchasedPlate = true;
-      setPurchaseSuccessMsg(`¡Placa QR Oficial activada con éxito para ${pet.name}!`);
-      onStatusToggled?.();
+      const res = await api.post(`/pets/${pet.id}/purchase-plate`, {
+        variant,
+        shippingAddress: variant === 'physical' ? shippingAddress.trim() : undefined,
+      });
+      setLocalPlatePurchased(true);
+      setQrDialogFeedback({
+        severity: 'success',
+        text:
+          res.data?.message ||
+          `¡Placa QR activada para ${pet.name}! Ahora descarga tu código QR para habilitar el botón "Activar radio hogar".`,
+      });
+      onStatusToggled();
     } catch (err: any) {
-      alert(err?.response?.data?.error || 'No se pudo procesar la compra de la placa.');
+      setQrDialogFeedback({
+        severity: 'error',
+        text: err?.response?.data?.error || 'No se pudo procesar la compra de la placa. Intenta nuevamente.',
+      });
     } finally {
-      setBuyingPlate(false);
+      setBuyingVariant(null);
     }
   };
 
-  const handleToggle = async () => {
-    setLoading(true);
+  const handleDownloadOrPrintQr = async (mode: 'download' | 'print') => {
+    setDownloadingQr(true);
+    setQrDialogFeedback(null);
+    try {
+      await api.post(`/pets/${pet.id}/confirm-qr-download`);
+      setLocalQrDownloaded(true);
+
+      if (mode === 'download' && pet.qrCodeUrl) {
+        const link = document.createElement('a');
+        link.href = pet.qrCodeUrl;
+        link.download = `ubicadog-qr-${pet.name.toLowerCase().replace(/\s+/g, '-')}.png`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      } else if (mode === 'print') {
+        window.print();
+      }
+
+      setQrDialogFeedback({
+        severity: 'success',
+        text: `¡QR descargado con éxito! Ya tienes habilitado el botón "Activar radio hogar" en la tarjeta de ${pet.name}.`,
+      });
+      onStatusToggled();
+    } catch (err: any) {
+      setQrDialogFeedback({
+        severity: 'error',
+        text: err?.response?.data?.error || 'No se pudo confirmar la descarga del QR.',
+      });
+    } finally {
+      setDownloadingQr(false);
+    }
+  };
+
+  const handleToggleHomeRadio = async () => {
+    setLoadingHomeRadio(true);
+    setCardFeedback(null);
+    try {
+      const res = await api.patch(`/pets/${pet.id}/toggle-home-radio`);
+      setCardFeedback({
+        severity: 'success',
+        text:
+          res.data?.message ||
+          (pet.homeRadioActive
+            ? `Radio Hogar desactivado para ${pet.name}.`
+            : `🟢 Radio Hogar verde activado para ${pet.name} en el mapa.`),
+      });
+      onStatusToggled();
+    } catch (err: any) {
+      setCardFeedback({
+        severity: 'error',
+        text: err?.response?.data?.error || 'No se pudo cambiar el estado del Radio Hogar.',
+      });
+    } finally {
+      setLoadingHomeRadio(false);
+    }
+  };
+
+  const handleToggleLost = async () => {
+    setLoadingLost(true);
+    setCardFeedback(null);
     try {
       await api.patch(`/pets/${pet.id}/toggle-lost`);
       onStatusToggled();
-    } catch (err) {
-      console.error('Error toggling lost state', err);
+    } catch (err: any) {
+      setCardFeedback({
+        severity: 'error',
+        text: err?.response?.data?.error || 'No se pudo actualizar el estado de emergencia.',
+      });
     } finally {
-      setLoading(false);
+      setLoadingLost(false);
     }
   };
 
-  // Viral Sharing for Lost or Registered Pets
   const handleShare = async () => {
     const publicUrl = `${window.location.origin}/p/${pet.id}`;
     const shareText = pet.isLost
@@ -109,16 +221,14 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
           url: publicUrl,
         });
         return;
-      } catch (err) {
-        // User dismissed share dialog
+      } catch {
+        // User dismissed share sheet
       }
     }
 
-    // Fallback: Open WhatsApp with prefilled message
     const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(`${shareText} ${publicUrl}`)}`;
     window.open(waUrl, '_blank');
 
-    // Also copy to clipboard for convenience
     try {
       await navigator.clipboard.writeText(`${shareText} ${publicUrl}`);
       setCopiedLink(true);
@@ -134,9 +244,24 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
         sx={{
           borderRadius: 3,
           overflow: 'hidden',
-          border: pet.isLost ? '2px solid #EF4444' : '1px solid',
-          borderColor: pet.isLost ? '#EF4444' : 'divider',
-          boxShadow: pet.isLost ? '0 8px 24px rgba(239, 68, 68, 0.2)' : '0 2px 10px rgba(0,0,0,0.05)',
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          border: pet.isLost
+            ? '2px solid #DC2626'
+            : pet.homeRadioActive
+            ? '2px solid #10B981'
+            : '1px solid',
+          borderColor: pet.isLost
+            ? '#DC2626'
+            : pet.homeRadioActive
+            ? '#10B981'
+            : 'divider',
+          boxShadow: pet.isLost
+            ? '0 8px 24px rgba(220, 38, 38, 0.22)'
+            : pet.homeRadioActive
+            ? '0 8px 24px rgba(16, 185, 129, 0.18)'
+            : '0 2px 10px rgba(0,0,0,0.05)',
           position: 'relative',
           transition: 'all 0.3s ease',
         }}
@@ -144,77 +269,177 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
         {/* Top Banner Status */}
         <Box
           sx={{
-            py: 0.8,
+            py: 0.9,
             px: 2,
-            backgroundColor: pet.isLost ? 'error.main' : 'success.main',
+            backgroundColor: pet.isLost
+              ? pet.isRedAlertActive
+                ? '#B91C1C'
+                : 'error.main'
+              : pet.homeRadioActive
+              ? '#059669'
+              : 'success.main',
             color: 'white',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
+            gap: 1,
+            flexWrap: 'wrap',
           }}
         >
-          <Stack direction="row" spacing={1} alignItems="center">
+          <Stack direction="row" spacing={0.8} alignItems="center" sx={{ minWidth: 0 }}>
             {pet.isLost ? <WarningIcon fontSize="small" /> : <SafeIcon fontSize="small" />}
-            <Typography variant="subtitle2" fontWeight="800">
-              {pet.isLost ? '🚨 ALERTA ACTIVA: MASCOTA EXTRAVIADA' : '🟢 ESTADO: SEGURO EN HOGAR'}
+            <Typography variant="caption" fontWeight="800" sx={{ letterSpacing: 0.2 }}>
+              {pet.isLost
+                ? pet.isRedAlertActive
+                  ? '🔥 ALERTA ROJA 72H: EXTRAVIADA'
+                  : '🚨 ALERTA ACTIVA: EXTRAVIADA'
+                : pet.homeRadioActive
+                ? '🟢 RADIO HOGAR ACTIVO (150m)'
+                : '🟢 ESTADO: SEGURO EN HOGAR'}
             </Typography>
           </Stack>
           {pet.isLost && pet.radar && (
             <Chip
-              label={`${pet.radar.daysLost === 0 ? 'Extraviado Hoy' : `${pet.radar.daysLost} días fuera`}`}
+              label={pet.radar.daysLost === 0 ? 'Extraviado Hoy' : `${pet.radar.daysLost} días fuera`}
               size="small"
-              sx={{ backgroundColor: 'white', color: 'error.main', fontWeight: 800 }}
+              sx={{ backgroundColor: 'white', color: 'error.main', fontWeight: 800, height: 22 }}
             />
           )}
         </Box>
 
-        {/* Pet Photo */}
-        <CardMedia component="img" height="200" image={pet.photoUrl} alt={pet.name} sx={{ objectFit: 'cover' }} />
+        {/* Full Uncropped Pet Photo with Ambient Backdrop & Click-to-Zoom */}
+        <PetPhotoFrame src={pet.photoUrl} alt={pet.name} height={230} borderRadius={0} />
 
-        <CardContent sx={{ pb: 1 }}>
-          <Stack direction="row" justifyContent="space-between" alignItems="flex-start" mb={1}>
-            <Box>
-              <Typography variant="h5" fontWeight="800">
+        <CardContent sx={{ pb: 1.5, flexGrow: 1 }}>
+          <Stack direction="row" justifyContent="space-between" alignItems="flex-start" gap={1} mb={0.8}>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography variant="h5" fontWeight="800" noWrap>
                 {pet.name}
               </Typography>
               <Typography variant="body2" color="text.secondary">
-                {pet.species === 'dog' ? '🐶 Perro' : pet.species === 'cat' ? '🐱 Gato' : '🐾 Mascota'} • {pet.breed}
+                {pet.species === 'dog' ? '🐶 Perro' : pet.species === 'cat' ? '🐱 Gato' : '🐾 Mascota'} •{' '}
+                {pet.breed}
+                {pet.age !== undefined ? ` • ${pet.age} años` : ''}
               </Typography>
             </Box>
-            {pet.rewardAmount && (
+            {pet.rewardAmount ? (
               <Chip
-                label={`$${pet.rewardAmount.toLocaleString()}`}
+                label={`$${pet.rewardAmount.toLocaleString('es-CL')}`}
                 color="warning"
                 variant="filled"
-                sx={{ fontWeight: 700 }}
+                size="small"
+                sx={{ fontWeight: 800, flexShrink: 0 }}
               />
-            )}
+            ) : null}
           </Stack>
 
-          <Typography variant="caption" color="text.secondary" display="flex" alignItems="center" gap={0.5} mb={1.5}>
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            display="flex"
+            alignItems="center"
+            gap={0.5}
+            mb={1}
+          >
             <HomeIcon fontSize="inherit" /> Casa: {pet.homeAddress}
           </Typography>
 
-          {/* DYNAMIC ESTIMATED WANDER RADIUS SECTION */}
+          {pet.coOwnerEmails && pet.coOwnerEmails.length > 0 && (
+            <Chip
+              icon={<GroupIcon sx={{ fontSize: '14px !important' }} />}
+              label={`Plan Manada: ${pet.coOwnerEmails.length + 1} tutores vinculados`}
+              size="small"
+              color="primary"
+              variant="outlined"
+              sx={{ mb: 1, fontWeight: 700, fontSize: '0.7rem' }}
+            />
+          )}
+
+          {cardFeedback && (
+            <Alert
+              severity={cardFeedback.severity}
+              onClose={() => setCardFeedback(null)}
+              sx={{ my: 1, py: 0.3, borderRadius: 2, fontSize: '0.78rem' }}
+            >
+              {cardFeedback.text}
+            </Alert>
+          )}
+
+          {/* GREEN HOME PRESENCE RADAR STATUS BOX */}
+          {!pet.isLost && pet.homeRadioActive && (
+            <Box
+              sx={{
+                p: 1.5,
+                my: 1,
+                borderRadius: 2,
+                bgcolor: (theme) =>
+                  theme.palette.mode === 'dark' ? 'rgba(16, 185, 129, 0.14)' : 'rgba(16, 185, 129, 0.08)',
+                border: '1px solid #10B981',
+              }}
+            >
+              <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.5}>
+                <Typography variant="caption" fontWeight="800" color="success.main">
+                  🟢 Mascota dentro del Radio Hogar (150m)
+                </Typography>
+                <Button
+                  size="small"
+                  color="success"
+                  startIcon={<MapIcon fontSize="small" />}
+                  onClick={() => navigate('/')}
+                  sx={{ fontSize: '0.72rem', fontWeight: 800, py: 0, minHeight: 30 }}
+                >
+                  Ver Mapa
+                </Button>
+              </Stack>
+              <Typography variant="caption" color="text.secondary" display="block">
+                Si alguien escanea su Placa QR fuera de los 150m de tu hogar, pasará automáticamente a{' '}
+                <strong>Mascota Perdida</strong> y este radio verde se apagará.
+              </Typography>
+            </Box>
+          )}
+
+          {/* PREREQUISITE HINT WHEN PAID/PLATE BUT QR NOT YET DOWNLOADED */}
+          {!pet.isLost && isUnlocked && !qrDownloaded && (
+            <Box
+              sx={{
+                p: 1.2,
+                my: 1,
+                borderRadius: 2,
+                bgcolor: (theme) =>
+                  theme.palette.mode === 'dark' ? 'rgba(37, 99, 235, 0.12)' : 'rgba(37, 99, 235, 0.06)',
+                border: '1px dashed #2563EB',
+              }}
+            >
+              <Typography variant="caption" fontWeight="700" color="primary.main" display="block">
+                🔓 Paso requerido para habilitar "Activar radio hogar":
+              </Typography>
+              <Typography variant="caption" color="text.secondary" display="block">
+                Abre <strong>Placa QR</strong> y descarga tu código QR para el collar. Al descargarlo aparecerá el botón{' '}
+                <strong>Activar radio hogar</strong>.
+              </Typography>
+            </Box>
+          )}
+
+          {/* DYNAMIC ESTIMATED WANDER RADIUS SECTION WHEN LOST */}
           {pet.isLost && pet.radar && (
             <Box
               sx={{
-                p: 2,
+                p: 1.8,
                 borderRadius: 2,
                 bgcolor: (theme) => (theme.palette.mode === 'dark' ? 'rgba(239, 68, 68, 0.15)' : '#FEF2F2'),
                 border: '1px solid',
                 borderColor: 'error.light',
-                my: 1.5,
+                my: 1.2,
               }}
             >
               <Box display="flex" justifyContent="space-between" alignItems="center" mb={0.5}>
                 <Stack direction="row" spacing={0.8} alignItems="center">
-                  <RadarIcon color="error" />
-                  <Typography variant="subtitle2" fontWeight="800" color="error.dark">
-                    Radio de Dispersión Estimado:
+                  <RadarIcon color="error" fontSize="small" />
+                  <Typography variant="caption" fontWeight="800" color="error.main">
+                    Radio de Búsqueda Activo:
                   </Typography>
                 </Stack>
-                <Typography variant="h6" fontWeight="900" color="error.main">
+                <Typography variant="subtitle1" fontWeight="900" color="error.main">
                   {pet.radar.formattedRadius}
                 </Typography>
               </Box>
@@ -227,7 +452,7 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
                 variant="determinate"
                 value={Math.min(100, (pet.radar.radiusMeters / 15000) * 100)}
                 color="error"
-                sx={{ height: 8, borderRadius: 4, mb: 1 }}
+                sx={{ height: 8, borderRadius: 4 }}
               />
             </Box>
           )}
@@ -241,6 +466,7 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
             p={1}
             bgcolor="action.hover"
             borderRadius={1.5}
+            gap={1}
           >
             <Box overflow="hidden">
               <Typography variant="caption" fontWeight="700" display="block" color="text.secondary" noWrap>
@@ -252,7 +478,7 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
               variant="text"
               startIcon={<VetIcon fontSize="small" />}
               onClick={() => setMedicalOpen(true)}
-              sx={{ fontSize: '0.72rem', py: 0.2 }}
+              sx={{ fontSize: '0.75rem', fontWeight: 700, flexShrink: 0, minHeight: 36 }}
             >
               Ver Ficha
             </Button>
@@ -262,63 +488,126 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
         <Divider />
 
         <CardActions sx={{ p: 2, display: 'flex', flexDirection: 'column', gap: 1 }}>
+          {/* Primary Emergency Toggle Button */}
           <Button
             fullWidth
             size="large"
             variant="contained"
             color={pet.isLost ? 'success' : 'error'}
-            onClick={handleToggle}
-            disabled={loading}
-            startIcon={loading ? <CircularProgress size={20} color="inherit" /> : pet.isLost ? <SafeIcon /> : <WarningIcon />}
-            sx={{ py: 1.2, fontWeight: 800 }}
+            onClick={handleToggleLost}
+            disabled={loadingLost}
+            startIcon={
+              loadingLost ? (
+                <CircularProgress size={20} color="inherit" />
+              ) : pet.isLost ? (
+                <SafeIcon />
+              ) : (
+                <WarningIcon />
+              )
+            }
+            sx={{ py: 1.2, minHeight: 46, fontWeight: 800 }}
           >
             {pet.isLost ? '¡Mascota Recuperada! Desactivar Alerta' : '🚨 ACTIVAR: MI MASCOTA ESTÁ PERDIDA'}
           </Button>
 
-          <Stack direction="row" spacing={1} width="100%">
+          {/* Exclusive Green Home Presence Radar Button (ONLY when Paid/Plate + QR Downloaded + Not Lost) */}
+          {canUseHomeRadio && (
             <Button
               fullWidth
-              variant="outlined"
-              color="primary"
-              startIcon={<QrIcon />}
-              onClick={() => setQrOpen(true)}
-              sx={{ fontWeight: 700 }}
+              variant={pet.homeRadioActive ? 'contained' : 'outlined'}
+              color="success"
+              onClick={handleToggleHomeRadio}
+              disabled={loadingHomeRadio}
+              startIcon={
+                loadingHomeRadio ? <CircularProgress size={18} color="inherit" /> : <RadarIcon />
+              }
+              sx={{
+                minHeight: 44,
+                fontWeight: 800,
+                borderWidth: pet.homeRadioActive ? undefined : 2,
+                '&:hover': { borderWidth: pet.homeRadioActive ? undefined : 2 },
+              }}
             >
-              Placa QR
+              {pet.homeRadioActive ? '🟢 Radio Hogar Activo (Apagar)' : 'Activar radio hogar'}
             </Button>
+          )}
 
+          {/* 72h Emergency Red Alert Pass when Lost */}
+          {pet.isLost && (
             <Button
               fullWidth
-              variant="outlined"
-              color="inherit"
-              startIcon={<ShareIcon />}
-              onClick={handleShare}
-              sx={{ fontWeight: 700 }}
+              variant={pet.isRedAlertActive ? 'contained' : 'outlined'}
+              color="error"
+              startIcon={<FireIcon />}
+              onClick={() => onBoostClick(pet)}
+              disabled={Boolean(pet.isRedAlertActive)}
+              sx={{ minHeight: 44, fontWeight: 800 }}
             >
-              {copiedLink ? '¡Copiado!' : 'Compartir'}
+              {pet.isRedAlertActive
+                ? '🔥 Alerta Roja 72h Activa en Comuna'
+                : '🔥 Impulsar Alerta Roja 72h ($1.990)'}
             </Button>
+          )}
 
-            {pet.isLost && (
+          {/* 2x2 Action Grid: Editar, Placa QR, Afiche, Compartir (all >= 44px touch targets) */}
+          <Grid container spacing={1} sx={{ width: '100%', m: 0 }}>
+            <Grid item xs={6} sx={{ pl: '0 !important', pr: 0.5, pt: '4px !important' }}>
               <Button
                 fullWidth
                 variant="outlined"
-                color="warning"
-                startIcon={<BoostIcon />}
-                onClick={() => onBoostClick(pet)}
-                sx={{ fontWeight: 700 }}
+                color="inherit"
+                startIcon={<EditIcon />}
+                onClick={() => onEditClick?.(pet)}
+                sx={{ fontWeight: 700, minHeight: 44 }}
               >
-                Impulsar
+                Editar
               </Button>
-            )}
-          </Stack>
+            </Grid>
+            <Grid item xs={6} sx={{ pr: '0 !important', pl: 0.5, pt: '4px !important' }}>
+              <Button
+                fullWidth
+                variant="outlined"
+                color="primary"
+                startIcon={<QrIcon />}
+                onClick={() => setQrOpen(true)}
+                sx={{ fontWeight: 700, minHeight: 44 }}
+              >
+                Placa QR
+              </Button>
+            </Grid>
+            <Grid item xs={6} sx={{ pl: '0 !important', pr: 0.5, pt: '8px !important' }}>
+              <Button
+                fullWidth
+                variant="outlined"
+                color="secondary"
+                startIcon={<FlyerIcon />}
+                onClick={() => onFlyerClick?.(pet)}
+                sx={{ fontWeight: 700, minHeight: 44 }}
+              >
+                Afiche
+              </Button>
+            </Grid>
+            <Grid item xs={6} sx={{ pr: '0 !important', pl: 0.5, pt: '8px !important' }}>
+              <Button
+                fullWidth
+                variant="outlined"
+                color="inherit"
+                startIcon={<ShareIcon />}
+                onClick={handleShare}
+                sx={{ fontWeight: 700, minHeight: 44 }}
+              >
+                {copiedLink ? '¡Copiado!' : 'Compartir'}
+              </Button>
+            </Grid>
+          </Grid>
         </CardActions>
       </Card>
 
-      {/* Smart QR Collar Dialog (Physical Security - Monetized) */}
+      {/* Smart QR Collar Dialog (Physical & Digital Security + Radio Hogar Prerequisite) */}
       <Dialog
         open={qrOpen}
         onClose={() => setQrOpen(false)}
-        maxWidth="xs"
+        maxWidth="sm"
         fullWidth
         PaperProps={{ sx: { borderRadius: 3 } }}
       >
@@ -326,33 +615,60 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
           <Stack direction="row" spacing={1} alignItems="center">
             <QrIcon color="primary" />
             <Typography variant="h6" fontWeight="800">
-              Placa Inteligente QR
+              Placa Inteligente QR • {pet.name}
             </Typography>
           </Stack>
-          <IconButton onClick={() => setQrOpen(false)} size="small">
+          <IconButton onClick={() => setQrOpen(false)} size="small" aria-label="Cerrar diálogo QR">
             <CloseIcon />
           </IconButton>
         </DialogTitle>
         <DialogContent dividers sx={{ textAlign: 'center', py: 2.5 }}>
-          {purchaseSuccessMsg && (
-            <Alert severity="success" sx={{ mb: 2, textAlign: 'left', borderRadius: 2 }}>
-              {purchaseSuccessMsg}
+          {qrDialogFeedback && (
+            <Alert
+              severity={qrDialogFeedback.severity}
+              onClose={() => setQrDialogFeedback(null)}
+              sx={{ mb: 2, textAlign: 'left', borderRadius: 2 }}
+            >
+              {qrDialogFeedback.text}
             </Alert>
           )}
 
           {isUnlocked ? (
-            /* Paid Subscription or Plate Purchased: Full High-Res Printable Pass */
+            /* Paid Subscription or Plate Purchased: Full High-Res Download & Printable Pass */
             <Box>
-              <Chip
-                icon={platePurchased && !isProOrAdmin ? <SecurityIcon sx={{ fontSize: '15px !important' }} /> : <StarIcon sx={{ fontSize: '15px !important' }} />}
-                label={platePurchased && !isProOrAdmin ? "PLACA OFICIAL ACTIVA • PERÍMETRO PROTEGIDO" : "PLAN PRO • DESCARGA Y GRABADO HABILITADO"}
-                color={platePurchased && !isProOrAdmin ? "success" : "warning"}
-                size="small"
-                sx={{ fontWeight: 800, mb: 2 }}
-              />
+              <Stack direction="row" spacing={1} justifyContent="center" flexWrap="wrap" gap={0.8} mb={1.5}>
+                <Chip
+                  icon={
+                    platePurchased && !isProOrAdmin ? (
+                      <SecurityIcon sx={{ fontSize: '15px !important' }} />
+                    ) : (
+                      <StarIcon sx={{ fontSize: '15px !important' }} />
+                    )
+                  }
+                  label={
+                    platePurchased && !isProOrAdmin
+                      ? 'PLACA OFICIAL ACTIVA'
+                      : 'PLAN PRO / MANADA ACTIVO'
+                  }
+                  color="success"
+                  size="small"
+                  sx={{ fontWeight: 800 }}
+                />
+                {pet.hasPhysicalPlateOrder && (
+                  <Chip
+                    icon={<ShippingIcon sx={{ fontSize: '15px !important' }} />}
+                    label="Envío de Placa Metálica Solicitado"
+                    color="primary"
+                    variant="outlined"
+                    size="small"
+                    sx={{ fontWeight: 700 }}
+                  />
+                )}
+              </Stack>
 
-              <Typography variant="body2" color="text.secondary" paragraph>
-                Hoja oficial de grabado en metal e impresión plastificada para el collar de <strong>{pet.name}</strong>.
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                Descarga o imprime el código QR para el collar de <strong>{pet.name}</strong>. Al descargarlo, se habilitará el botón{' '}
+                <strong>"Activar radio hogar"</strong> en verde (150m).
               </Typography>
 
               {/* Printable Collar Badge Template */}
@@ -360,10 +676,12 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
                 sx={{
                   border: '2px dashed #2563EB',
                   borderRadius: 3,
-                  p: 2,
+                  p: 2.5,
                   bgcolor: 'white',
                   color: '#1e293b',
                   mb: 2,
+                  maxWidth: 300,
+                  mx: 'auto',
                   boxShadow: '0 4px 16px rgba(0,0,0,0.06)',
                 }}
               >
@@ -375,10 +693,10 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
                   <Box
                     component="img"
                     src={pet.qrCodeUrl}
-                    alt="QR Code"
+                    alt={`QR ${pet.name}`}
                     sx={{
-                      width: 160,
-                      height: 160,
+                      width: 170,
+                      height: 170,
                       my: 1,
                       p: 1,
                       border: '1px solid #cbd5e1',
@@ -387,24 +705,30 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
                   />
                 )}
 
-                <Typography variant="subtitle2" fontWeight="900" color="black">
+                <Typography variant="subtitle1" fontWeight="900" color="black">
                   {pet.name.toUpperCase()}
                 </Typography>
                 <Typography variant="caption" display="block" color="#64748b">
                   Microchip: <strong>{pet.microchipNumber || 'Registrado'}</strong>
                 </Typography>
-                <Typography variant="caption" display="block" color="#2563EB" fontWeight="700">
+                <Typography variant="caption" display="block" color="#2563EB" fontWeight="800">
                   ESCANÉAME CON LA CÁMARA
                 </Typography>
               </Box>
 
+              {qrDownloaded && !pet.isLost && (
+                <Alert severity="success" sx={{ textAlign: 'left', borderRadius: 2, mb: 1 }}>
+                  ✅ <strong>QR verificado:</strong> El botón <strong>"Activar radio hogar"</strong> ya está disponible en la tarjeta de {pet.name}.
+                </Alert>
+              )}
+
               <Typography variant="caption" color="text.secondary" display="block">
-                Enlace público de rescate: <code>ubicadog.com/p/{pet.id}</code>
+                Enlace público de rescate: <code>{window.location.origin}/p/{pet.id}</code>
               </Typography>
             </Box>
           ) : (
-            /* Free Tier: Choose between $4.500 CLP Single Plate or $2.990 CLP/mo Pro Plan */
-            <Box py={1}>
+            /* Free Tier: Offer Digital QR ($4.500), Engraved Metal Plate w/ Shipping ($7.990), or Subscriptions */
+            <Box py={0.5}>
               <Box
                 sx={{
                   width: 52,
@@ -415,71 +739,134 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  mb: 1.5,
+                  mb: 1.2,
                 }}
               >
                 <SecurityIcon fontSize="medium" />
               </Box>
 
               <Typography variant="h6" fontWeight="800" gutterBottom>
-                Seguridad y Placa para Collar
+                Placa Inteligente QR + Radio Hogar Verde
               </Typography>
 
               <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                Protege a <strong>{pet.name}</strong> con su placa identificadora inteligente y activa el <strong>Perímetro Seguro de Hogar (150m)</strong> en el mapa.
+                Sin la Placa QR en su collar no es posible detectar ni alertar si <strong>{pet.name}</strong> abandona el perímetro de casa. Elige una opción para desbloquear su QR y el botón <strong>"Activar radio hogar"</strong>:
               </Typography>
 
-              <Stack spacing={2} sx={{ textAlign: 'left', mt: 1 }}>
-                {/* Option 1: Buy Plate $4.500 CLP */}
+              <Stack spacing={2} sx={{ textAlign: 'left' }}>
+                {/* Option 1A: Digital QR Kit $4.500 CLP */}
                 <Box
                   sx={{
                     p: 2,
                     borderRadius: 2.5,
                     border: '2px solid',
                     borderColor: 'primary.main',
-                    bgcolor: (theme) => theme.palette.mode === 'dark' ? 'rgba(37, 99, 235, 0.08)' : 'rgba(37, 99, 235, 0.04)',
+                    bgcolor: (theme) =>
+                      theme.palette.mode === 'dark'
+                        ? 'rgba(37, 99, 235, 0.08)'
+                        : 'rgba(37, 99, 235, 0.04)',
                   }}
                 >
-                  <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.5}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.5} gap={1}>
                     <Typography variant="subtitle2" fontWeight="800" color="primary.main">
-                      Opción 1: Placa Oficial Grabada
+                      Opción 1: Kit Placa QR Digital (Descarga Inmediata)
                     </Typography>
                     <Chip label="$4.500 CLP" size="small" color="primary" sx={{ fontWeight: 800 }} />
                   </Stack>
                   <Typography variant="caption" color="text.secondary" display="block" mb={1.5}>
-                    Pago único para {pet.name}. Incluye grabado metálico oficial, código QR permanente y perímetro seguro de 150m en el radar.
+                    Pago único para {pet.name}. Incluye plantilla oficial alta resolución para grabado/impresión y desbloquea el <strong>Radio Hogar Verde (150m)</strong> con alerta automática de escape.
                   </Typography>
                   <Button
                     fullWidth
                     variant="contained"
                     color="primary"
-                    startIcon={buyingPlate ? <CircularProgress size={16} color="inherit" /> : <BuyIcon />}
-                    onClick={handlePurchasePlate}
-                    disabled={buyingPlate}
-                    sx={{ fontWeight: 800, minHeight: 40 }}
+                    startIcon={
+                      buyingVariant === 'digital' ? (
+                        <CircularProgress size={16} color="inherit" />
+                      ) : (
+                        <BuyIcon />
+                      )
+                    }
+                    onClick={() => handlePurchasePlate('digital')}
+                    disabled={buyingVariant !== null}
+                    sx={{ fontWeight: 800, minHeight: 44 }}
                   >
-                    {buyingPlate ? 'Procesando...' : 'Comprar Placa ($4.500 CLP)'}
+                    {buyingVariant === 'digital' ? 'Activando...' : 'Comprar Placa QR Digital ($4.500 CLP)'}
                   </Button>
                 </Box>
 
-                {/* Option 2: Pro Subscription $2.990 CLP */}
+                {/* Option 1B: Physical Engraved Metal Plate + Home Delivery $7.990 CLP */}
+                <Box
+                  sx={{
+                    p: 2,
+                    borderRadius: 2.5,
+                    border: '1px solid',
+                    borderColor: 'success.main',
+                    bgcolor: (theme) =>
+                      theme.palette.mode === 'dark'
+                        ? 'rgba(16, 185, 129, 0.08)'
+                        : 'rgba(16, 185, 129, 0.04)',
+                  }}
+                >
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.5} gap={1}>
+                    <Typography variant="subtitle2" fontWeight="800" color="success.main">
+                      Opción 2: Placa Metálica Grabada + Envío a Domicilio
+                    </Typography>
+                    <Chip label="$7.990 CLP" size="small" color="success" sx={{ fontWeight: 800 }} />
+                  </Stack>
+                  <Typography variant="caption" color="text.secondary" display="block" mb={1.2}>
+                    Pago único. Recibe en tu puerta la placa de acero inoxidable grabada con láser lista para el collar + acceso inmediato al QR digital y Radio Hogar Verde.
+                  </Typography>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    label="Dirección de envío (Calle, número, depto, comuna)"
+                    value={shippingAddress}
+                    onChange={(e) => setShippingAddress(e.target.value)}
+                    sx={{ mb: 1.2 }}
+                  />
+                  <Button
+                    fullWidth
+                    variant="contained"
+                    color="success"
+                    startIcon={
+                      buyingVariant === 'physical' ? (
+                        <CircularProgress size={16} color="inherit" />
+                      ) : (
+                        <ShippingIcon />
+                      )
+                    }
+                    onClick={() => handlePurchasePlate('physical')}
+                    disabled={buyingVariant !== null}
+                    sx={{ fontWeight: 800, minHeight: 44 }}
+                  >
+                    {buyingVariant === 'physical'
+                      ? 'Procesando pedido...'
+                      : 'Pedir Placa Física con Envío ($7.990 CLP)'}
+                  </Button>
+                </Box>
+
+                {/* Option 3: Pro Monthly / Annual / Family Pack */}
                 <Box
                   sx={{
                     p: 2,
                     borderRadius: 2.5,
                     border: '1px solid',
                     borderColor: 'warning.main',
-                    bgcolor: (theme) => theme.palette.mode === 'dark' ? 'rgba(245, 158, 11, 0.08)' : 'rgba(245, 158, 11, 0.04)',
+                    bgcolor: (theme) =>
+                      theme.palette.mode === 'dark'
+                        ? 'rgba(245, 158, 11, 0.08)'
+                        : 'rgba(245, 158, 11, 0.04)',
                   }}
                 >
-                  <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.5}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.5} gap={1}>
                     <Typography variant="subtitle2" fontWeight="800" color="warning.main">
-                      Opción 2: Suscripción UbicaDog Pro
+                      Opción 3: Planes Tutor Pro o Manada Familiar
                     </Typography>
-                    <Chip label="$2.990 CLP/mes" size="small" color="warning" sx={{ fontWeight: 800 }} />
+                    <Chip label="Desde $2.990/mes" size="small" color="warning" sx={{ fontWeight: 800 }} />
                   </Stack>
                   <Typography variant="caption" color="text.secondary" display="block" mb={1.5}>
-                    Mascotas ilimitadas, kits de placa para todas tus mascotas, radio de búsqueda ampliado al doble (x2) y alertas prioritarias comunitarias.
+                    Mascotas ilimitadas, QR y Radio Hogar Verde para todas, radio de búsqueda x2, afiches automáticos gratis y hasta 3 tutores en Plan Manada ($4.990/mes) o Plan Anual ($24.990/año).
                   </Typography>
                   <Button
                     fullWidth
@@ -490,27 +877,43 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
                       setQrOpen(false);
                       navigate('/pricing');
                     }}
-                    sx={{ fontWeight: 800, minHeight: 40 }}
+                    sx={{ fontWeight: 800, minHeight: 44 }}
                   >
-                    Ver Plan Pro ($2.990 CLP)
+                    Ver Planes Tutor Pro y Manada
                   </Button>
                 </Box>
               </Stack>
             </Box>
           )}
         </DialogContent>
-        <DialogActions sx={{ p: 2 }}>
+        <DialogActions sx={{ p: 2, flexWrap: 'wrap', gap: 1 }}>
           {isUnlocked ? (
-            <Button
-              fullWidth
-              variant="contained"
-              color="primary"
-              startIcon={<PrintIcon />}
-              onClick={() => window.print()}
-              sx={{ fontWeight: 800, minHeight: 44 }}
-            >
-              Imprimir Kit de Placa y Credencial
-            </Button>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} width="100%">
+              <Button
+                fullWidth
+                variant="contained"
+                color="primary"
+                startIcon={
+                  downloadingQr ? <CircularProgress size={18} color="inherit" /> : <DownloadIcon />
+                }
+                disabled={downloadingQr}
+                onClick={() => handleDownloadOrPrintQr('download')}
+                sx={{ fontWeight: 800, minHeight: 44 }}
+              >
+                Descargar QR (Habilita Radio Hogar)
+              </Button>
+              <Button
+                fullWidth
+                variant="outlined"
+                color="primary"
+                startIcon={<PrintIcon />}
+                disabled={downloadingQr}
+                onClick={() => handleDownloadOrPrintQr('print')}
+                sx={{ fontWeight: 800, minHeight: 44 }}
+              >
+                Imprimir Kit Placa
+              </Button>
+            </Stack>
           ) : (
             <Button
               fullWidth
@@ -594,9 +997,7 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
               <Typography variant="subtitle2" fontWeight="700" color="text.secondary">
                 Notas Médicas Veterinarias
               </Typography>
-              <Typography variant="body2">
-                {pet.medicalRecord.notes}
-              </Typography>
+              <Typography variant="body2">{pet.medicalRecord.notes}</Typography>
             </Box>
           )}
 
@@ -607,7 +1008,7 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
           </Typography>
         </DialogContent>
         <DialogActions sx={{ p: 2 }}>
-          <Button fullWidth variant="outlined" onClick={() => setMedicalOpen(false)}>
+          <Button fullWidth variant="outlined" onClick={() => setMedicalOpen(false)} sx={{ minHeight: 44 }}>
             Cerrar Ficha
           </Button>
         </DialogActions>

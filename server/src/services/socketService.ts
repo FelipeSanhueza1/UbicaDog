@@ -18,6 +18,11 @@ export function initSocketService(io: SocketIOServer) {
   });
 }
 
+export function emitSocketEvent(eventName: string, payload: unknown) {
+  if (!ioInstance) return;
+  ioInstance.emit(eventName, payload);
+}
+
 export function broadcastRadarWave(payload: {
   type: 'lost_pet' | 'sighting' | 'admin_broadcast' | 'perimeter_escape';
   title: string;

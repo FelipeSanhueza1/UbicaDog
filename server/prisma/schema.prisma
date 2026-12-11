@@ -49,6 +49,8 @@ enum SightingStatus {
 enum SubscriptionTier {
   free
   pro_owner
+  pro_annual
+  family_pack
   store_basic
   store_premium
 }
@@ -115,9 +117,16 @@ model Pet {
   lastSeenLongitude Float?
   description       String?
   rewardAmount      Float?
-  qrCodeUrl         String?
-  hasPurchasedPlate Boolean   @default(false)
-  vaccines          String[]  @default([])
+  qrCodeUrl             String?
+  hasPurchasedPlate     Boolean   @default(false)
+  hasPhysicalPlateOrder Boolean   @default(false)
+  plateShippingAddress  String?
+  hasDownloadedQr       Boolean   @default(false)
+  homeRadioActive       Boolean   @default(false)
+  redAlertUntil         DateTime?
+  hasPurchasedFlyer     Boolean   @default(false)
+  coOwnerEmails         String[]  @default([])
+  vaccines              String[]  @default([])
   allergies         String?
   sterilized        Boolean   @default(false)
   medicalNotes      String?

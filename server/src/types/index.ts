@@ -8,7 +8,13 @@ export type CollarStatus = 'with_collar' | 'no_collar' | 'unknown';
 
 export type AnimalCondition = 'healthy' | 'injured' | 'scared' | 'wandering';
 
-export type SubscriptionTier = 'free' | 'pro_owner' | 'store_basic' | 'store_premium';
+export type SubscriptionTier =
+  | 'free'
+  | 'pro_owner'
+  | 'pro_annual'
+  | 'family_pack'
+  | 'store_basic'
+  | 'store_premium';
 
 export interface Subscription {
   id: string;
@@ -67,6 +73,14 @@ export interface Pet {
   medicalRecord?: PetMedicalRecord;
   qrCodeUrl?: string;
   hasPurchasedPlate?: boolean;
+  hasPhysicalPlateOrder?: boolean;
+  plateShippingAddress?: string;
+  hasDownloadedQr?: boolean;
+  homeRadioActive?: boolean;
+  redAlertUntil?: string;
+  isRedAlertActive?: boolean;
+  hasPurchasedFlyer?: boolean;
+  coOwnerEmails?: string[];
   createdAt: string;
 }
 

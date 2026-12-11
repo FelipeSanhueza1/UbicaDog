@@ -7,14 +7,18 @@ import {
   Typography,
   Button,
   Box,
-  RadioGroup,
-  FormControlLabel,
-  Radio,
+  Chip,
+  Stack,
   CircularProgress,
   Alert,
   IconButton,
 } from '@mui/material';
-import { Close as CloseIcon, CreditCard as CardIcon, Bolt as BoltIcon } from '@mui/icons-material';
+import {
+  Close as CloseIcon,
+  LocalFireDepartment as FireIcon,
+  NotificationsActive as PushIcon,
+  Radar as RadarIcon,
+} from '@mui/icons-material';
 import { api } from '../../services/api';
 import { Pet } from '../../types';
 
@@ -22,133 +26,138 @@ interface StripeBoostModalProps {
   open: boolean;
   onClose: () => void;
   pet: Pet | null;
+  onBoostActivated?: () => void;
 }
 
-export const StripeBoostModal: React.FC<StripeBoostModalProps> = ({ open, onClose, pet }) => {
-  const [tier, setTier] = useState('3000');
+export const StripeBoostModal: React.FC<StripeBoostModalProps> = ({
+  open,
+  onClose,
+  pet,
+  onBoostActivated,
+}) => {
   const [loading, setLoading] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const handleCheckout = async () => {
+  const handleActivateRedAlert = async () => {
+    if (!pet) return;
     setLoading(true);
-    setStatusMsg(null);
+    setErrorMsg(null);
+    setSuccessMsg(null);
 
     try {
-      const res = await api.post('/stripe/create-checkout-session', {
-        amount: Number(tier),
-        petId: pet?.id,
-        description: `Impulso Geofence Prioritario para ${pet?.name || 'Mascota'}`,
-        type: 'boost',
-      });
-
-      if (res.data.simulated) {
-        setStatusMsg('¡Pago Stripe verificado en modo demo! El radio de difusión ha sido ampliado y destacado.');
-        setTimeout(() => {
-          onClose();
-        }, 2200);
-      } else if (res.data.url) {
-        window.location.href = res.data.url;
-      }
-    } catch (err) {
-      setStatusMsg('Error al conectar con la pasarela de pagos Stripe.');
+      const res = await api.post(`/pets/${pet.id}/red-alert`);
+      setSuccessMsg(
+        res.data?.message ||
+          `🔥 ¡Alerta Roja 72h activada para ${pet.name}! Pin destacado y Push masivo enviado.`
+      );
+      onBoostActivated?.();
+    } catch (err: any) {
+      setErrorMsg(
+        err.response?.data?.error || 'No se pudo activar el pase Alerta Roja 72h. Intenta nuevamente.'
+      );
     } finally {
       setLoading(false);
     }
   };
 
+  const handleClose = () => {
+    if (loading) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    onClose();
+  };
+
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
+    <Dialog open={open} onClose={handleClose} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
       <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <Box display="flex" alignItems="center" gap={1}>
-          <BoltIcon color="warning" />
+          <FireIcon color="error" />
           <Typography variant="h6" fontWeight="800">
-            Impulsar Búsqueda en Radar
+            Alerta Roja 72 Horas
           </Typography>
         </Box>
-        <IconButton onClick={onClose} size="small">
+        <IconButton onClick={handleClose} disabled={loading} size="small" sx={{ minWidth: 44, minHeight: 44 }}>
           <CloseIcon />
         </IconButton>
       </DialogTitle>
 
       <DialogContent dividers>
-        <Typography variant="body2" color="text.secondary" paragraph>
-          Aumenta el radio de notificación push y destaca a <strong>{pet?.name}</strong> en el mapa con un halo de alta visibilidad para todos los usuarios.
-        </Typography>
-
-        {statusMsg && (
-          <Alert severity={statusMsg.includes('Error') ? 'error' : 'success'} sx={{ mb: 2 }}>
-            {statusMsg}
+        {errorMsg && (
+          <Alert severity="error" sx={{ mb: 2, borderRadius: 2 }}>
+            {errorMsg}
           </Alert>
         )}
 
-        <RadioGroup value={tier} onChange={(e) => setTier(e.target.value)}>
-          <Box p={1.5} mb={1} borderRadius={2} border="1px solid" borderColor="divider">
-            <FormControlLabel
-              value="3000"
-              control={<Radio />}
-              label={
-                <Box>
-                  <Typography variant="subtitle2" fontWeight="700">
-                    Radio +2 km Extra — $3.000 CLP
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Notificación a todos los teléfonos en 2 km adicionales a la redonda.
-                  </Typography>
-                </Box>
-              }
-            />
-          </Box>
+        {successMsg && (
+          <Alert severity="success" sx={{ mb: 2, borderRadius: 2 }}>
+            {successMsg}
+          </Alert>
+        )}
 
-          <Box p={1.5} mb={1} borderRadius={2} border="2px solid #F97316" bgcolor="warning.50">
-            <FormControlLabel
-              value="7000"
-              control={<Radio />}
-              label={
-                <Box>
-                  <Typography variant="subtitle2" fontWeight="800" color="warning.dark">
-                    ⭐ Radar Metropolitano +5 km — $7.000 CLP (Recomendado)
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Alerta masiva con prioridad alta en feeds y mapa por 72 horas.
-                  </Typography>
-                </Box>
-              }
+        <Box
+          sx={{
+            p: 2,
+            borderRadius: 2.5,
+            border: '2px solid #DC2626',
+            bgcolor: (theme) =>
+              theme.palette.mode === 'dark' ? 'rgba(220, 38, 38, 0.12)' : '#FEF2F2',
+            mb: 2,
+          }}
+        >
+          <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
+            <Chip
+              label="PASE DE EMERGENCIA 72H"
+              color="error"
+              size="small"
+              sx={{ fontWeight: 800 }}
             />
-          </Box>
+            <Typography variant="h6" fontWeight="900" color="error.main">
+              $1.990 CLP
+            </Typography>
+          </Stack>
 
-          <Box p={1.5} borderRadius={2} border="1px solid" borderColor="divider">
-            <FormControlLabel
-              value="15000"
-              control={<Radio />}
-              label={
-                <Box>
-                  <Typography variant="subtitle2" fontWeight="700">
-                    Búsqueda Premium Toda la Ciudad — $15.000 CLP
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Fondo de recompensa protegido y difusión en toda la comuna.
-                  </Typography>
-                </Box>
-              }
-            />
-          </Box>
-        </RadioGroup>
+          <Typography variant="body2" fontWeight="700" gutterBottom>
+            Impulso inmediato sin suscripción mensual para {pet?.name}
+          </Typography>
+
+          <Stack spacing={1} mt={1.5}>
+            <Box display="flex" alignItems="center" gap={1}>
+              <RadarIcon color="error" fontSize="small" />
+              <Typography variant="caption" color="text.secondary">
+                <strong>Pin Rojo Pulsante Prioritario</strong> arriba de todas las alertas del mapa durante 72 horas.
+              </Typography>
+            </Box>
+            <Box display="flex" alignItems="center" gap={1}>
+              <PushIcon color="error" fontSize="small" />
+              <Typography variant="caption" color="text.secondary">
+                <strong>Notificación Push Masiva en 5 km</strong> a todos los vecinos conectados de tu barrio/comuna.
+              </Typography>
+            </Box>
+          </Stack>
+        </Box>
+
+        <Typography variant="caption" color="text.secondary" display="block" textAlign="center">
+          Pago único por evento • Duración garantizada de 72 horas continuas.
+        </Typography>
       </DialogContent>
 
-      <DialogActions sx={{ px: 3, py: 2 }}>
-        <Button onClick={onClose} color="inherit">
-          Cancelar
+      <DialogActions sx={{ px: 3, py: 2, gap: 1 }}>
+        <Button onClick={handleClose} disabled={loading} color="inherit" sx={{ minHeight: 44 }}>
+          Cerrar
         </Button>
-        <Button
-          variant="contained"
-          color="warning"
-          startIcon={loading ? <CircularProgress size={18} color="inherit" /> : <CardIcon />}
-          onClick={handleCheckout}
-          disabled={loading}
-          sx={{ fontWeight: 800 }}
-        >
-          {loading ? 'Procesando Stripe...' : 'Pagar con Stripe'}
-        </Button>
+        {!successMsg && (
+          <Button
+            variant="contained"
+            color="error"
+            startIcon={loading ? <CircularProgress size={18} color="inherit" /> : <FireIcon />}
+            onClick={handleActivateRedAlert}
+            disabled={loading}
+            sx={{ fontWeight: 800, minHeight: 44 }}
+          >
+            {loading ? 'Activando...' : 'Activar Alerta Roja ($1.990 CLP)'}
+          </Button>
+        )}
       </DialogActions>
     </Dialog>
   );

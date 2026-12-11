@@ -5,7 +5,6 @@ import {
   Typography,
   Grid,
   Card,
-  CardMedia,
   CardContent,
   CardActions,
   Chip,
@@ -25,6 +24,7 @@ import { api } from '../services/api';
 import { socket } from '../services/socket';
 import { useAuth } from '../context/AuthContext';
 import { calculateDistanceKm } from '../services/geoService';
+import { PetPhotoFrame } from '../components/Common/PetPhotoFrame';
 import { Sighting } from '../types';
 
 interface SightingsPageProps {
@@ -189,14 +189,8 @@ export const SightingsPage: React.FC<SightingsPageProps> = ({
         <Grid container spacing={3}>
           {displayedSightings.map((s) => (
             <Grid item xs={12} sm={6} md={4} key={s.id}>
-              <Card sx={{ borderRadius: 3, height: '100%', display: 'flex', flexDirection: 'column' }}>
-                <CardMedia
-                  component="img"
-                  height="200"
-                  image={s.photoUrl}
-                  alt={s.breed || 'Mascota'}
-                  sx={{ objectFit: 'cover' }}
-                />
+              <Card sx={{ borderRadius: 3, height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                <PetPhotoFrame src={s.photoUrl} alt={s.breed || 'Mascota'} height={240} />
                 <CardContent sx={{ flexGrow: 1 }}>
                   <Stack direction="row" spacing={1} mb={1} flexWrap="wrap" gap={0.5}>
                     <Chip

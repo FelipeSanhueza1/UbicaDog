@@ -18,22 +18,58 @@ export const PLANS_CONFIG = [
       'Alerta básica de pérdida (radio estándar)',
     ],
     maxPets: 1,
+    maxCoOwners: 1,
   },
   {
     id: 'pro_owner',
-    name: 'UbicaDog Pro (Dueños)',
+    name: 'Plan Tutor Pro (Mensual)',
     target: 'owner',
     priceClp: 2990,
     priceLabel: '$2.990 CLP / mes',
     popular: true,
     benefits: [
-      'Registro ILIMITADO de mascotas (toda la familia)',
+      'Registro ILIMITADO de mascotas',
       'Radio dinámico de búsqueda ampliado al doble (x2)',
-      'Placa Inteligente QR para el collar descargable',
-      'Ficha médica digital con registro de vacunas y desparasitación',
-      'Notificaciones push prioritarias a vecinos cercanos',
+      'Alertas Push prioritarias a usuarios en 5 km',
+      'Descarga ilimitada de fichas QR + Radio Hogar Verde (150m)',
+      'Registro médico/vacunas offline + Afiche/Flyer automático incluido',
     ],
     maxPets: 999,
+    maxCoOwners: 1,
+  },
+  {
+    id: 'pro_annual',
+    name: 'Plan Tutor Pro (Anual)',
+    target: 'owner',
+    priceClp: 24990,
+    priceLabel: '$24.990 CLP / año',
+    savingsBadge: 'Ahorra 3 meses',
+    benefits: [
+      'Todos los beneficios del Plan Tutor Pro todo el año',
+      'Ahorro directo de más de $10.800 CLP anuales',
+      'Radio de búsqueda x2 y Alertas Push prioritarias en 5 km',
+      'Placas QR descargables + Radio Hogar Verde (150m) ilimitados',
+      'Afiche/Flyer automático para Instagram, WhatsApp y PDF A4',
+    ],
+    maxPets: 999,
+    maxCoOwners: 1,
+  },
+  {
+    id: 'family_pack',
+    name: 'Plan Manada / Hogar Múltiple',
+    target: 'owner',
+    priceClp: 4990,
+    priceLabel: '$4.990 CLP / mes',
+    savingsBadge: 'Hasta 3 tutores',
+    benefits: [
+      'Hasta 3 tutores o cuidadores vinculados a las mismas mascotas',
+      'Todos reciben alertas Push inmediatas si sale del Radio Hogar',
+      'Mascotas ilimitadas y Radio de búsqueda ampliado (x2)',
+      'Placas QR descargables + Radio Hogar Verde (150m)',
+      'Afiche/Flyer automático de emergencia y ficha médica compartida',
+    ],
+    maxPets: 999,
+    maxCoOwners: 3,
   },
   {
     id: 'store_basic',
@@ -45,7 +81,6 @@ export const PLANS_CONFIG = [
       'Aparición verificada en el mapa comercial de UbicaDog',
       'Ficha de negocio con dirección, teléfono y WhatsApp',
       'Publicación de hasta 5 productos o servicios en vitrina',
-      'Acceso al directorio de comercios barriales',
     ],
     maxProducts: 5,
   },
@@ -60,8 +95,6 @@ export const PLANS_CONFIG = [
       'Pin destacado con halo dorado y logo corporativo en el mapa',
       'Catálogo ILIMITADO de artículos, accesorios y alimentos',
       'Emisión de Cupones de Descuento geolocalizados a usuarios',
-      'Aparición prioritaria en búsquedas por proximidad',
-      'Estadísticas de visualizaciones y clics al WhatsApp',
     ],
     maxProducts: 999,
   },
@@ -101,14 +134,22 @@ export async function subscribeToPlan(req: AuthenticatedRequest, res: Response) 
 
   try {
     const { tier } = req.body;
-    const validTiers: SubscriptionTier[] = ['free', 'pro_owner', 'store_basic', 'store_premium'];
+    const validTiers: SubscriptionTier[] = [
+      'free',
+      'pro_owner',
+      'pro_annual',
+      'family_pack',
+      'store_basic',
+      'store_premium',
+    ];
 
     if (!validTiers.includes(tier)) {
       return res.status(400).json({ code: 'INVALID_PLAN', error: 'Plan de suscripción no válido.' });
     }
 
     const plan = PLANS_CONFIG.find((p) => p.id === tier);
-    const periodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    const durationDays = tier === 'pro_annual' ? 365 : 30;
+    const periodEnd = new Date(Date.now() + durationDays * 24 * 60 * 60 * 1000);
 
     const [updatedUserRow, createdSubRow] = await prisma.$transaction([
       prisma.user.update({

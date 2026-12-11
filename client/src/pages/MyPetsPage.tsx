@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   Container,
   Box,
@@ -10,12 +10,20 @@ import {
   Paper,
   Stack,
 } from '@mui/material';
-import { Add as AddIcon, Pets as PetIcon, InfoOutlined as InfoIcon, CloudOff as OfflineIcon } from '@mui/icons-material';
+import {
+  Add as AddIcon,
+  Pets as PetIcon,
+  InfoOutlined as InfoIcon,
+  CloudOff as OfflineIcon,
+} from '@mui/icons-material';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
+import { socket } from '../services/socket';
 import { Pet } from '../types';
 import { LostPetRadiusCard } from '../components/Pets/LostPetRadiusCard';
 import { RegisterPetDialog } from '../components/Pets/RegisterPetDialog';
+import { EditPetDialog } from '../components/Pets/EditPetDialog';
+import { PetFlyerDialog } from '../components/Pets/PetFlyerDialog';
 import { StripeBoostModal } from '../components/Common/StripeBoostModal';
 import { saveOfflinePets, getOfflinePets } from '../services/offlineStorageService';
 
@@ -24,13 +32,15 @@ export const MyPetsPage: React.FC = () => {
   const [pets, setPets] = useState<Pet[]>([]);
   const [loading, setLoading] = useState(true);
   const [registerOpen, setRegisterOpen] = useState(false);
+  const [editingPet, setEditingPet] = useState<Pet | null>(null);
+  const [flyerPet, setFlyerPet] = useState<Pet | null>(null);
   const [boostPet, setBoostPet] = useState<Pet | null>(null);
   const [isOffline, setIsOffline] = useState<boolean>(!navigator.onLine);
 
-  const fetchPets = async () => {
+  const fetchPets = useCallback(async () => {
     try {
       const res = await api.get('/pets/my-pets');
-      const fetchedPets = res.data.pets || [];
+      const fetchedPets: Pet[] = res.data.pets || [];
       setPets(fetchedPets);
       saveOfflinePets(fetchedPets);
       setIsOffline(false);
@@ -44,16 +54,16 @@ export const MyPetsPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (user) {
-      fetchPets();
+      void fetchPets();
     }
 
     const handleOnline = () => {
       setIsOffline(false);
-      fetchPets();
+      void fetchPets();
     };
     const handleOffline = () => {
       setIsOffline(true);
@@ -65,7 +75,33 @@ export const MyPetsPage: React.FC = () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [user]);
+  }, [user, fetchPets]);
+
+  // Real-time sync when QR perimeter escape or co-tutor edits happen
+  useEffect(() => {
+    const handlePetSync = () => {
+      void fetchPets();
+    };
+    const handleRadarWave = (payload: any) => {
+      if (payload?.type === 'perimeter_escape' || payload?.type === 'lost_pet') {
+        void fetchPets();
+      }
+    };
+
+    socket.on('pet:home-radio:updated', handlePetSync);
+    socket.on('pet:updated', handlePetSync);
+    socket.on('radar:wave', handleRadarWave);
+
+    return () => {
+      socket.off('pet:home-radio:updated', handlePetSync);
+      socket.off('pet:updated', handlePetSync);
+      socket.off('radar:wave', handleRadarWave);
+    };
+  }, [fetchPets]);
+
+  const activeEditingPet = editingPet ? pets.find((p) => p.id === editingPet.id) || editingPet : null;
+  const activeFlyerPet = flyerPet ? pets.find((p) => p.id === flyerPet.id) || flyerPet : null;
+  const activeBoostPet = boostPet ? pets.find((p) => p.id === boostPet.id) || boostPet : null;
 
   return (
     <Container maxWidth="lg" sx={{ py: 4 }}>
@@ -76,7 +112,7 @@ export const MyPetsPage: React.FC = () => {
             Mis Mascotas Registradas
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            Registra tu hogar para activar la onda de búsqueda y el cálculo de distancia estimada en segundos.
+            Gestiona fichas, edita fotos completas, activa el Radio Hogar Verde (150m) o la Onda de Búsqueda en segundos.
           </Typography>
         </Box>
         <Button
@@ -84,7 +120,7 @@ export const MyPetsPage: React.FC = () => {
           color="primary"
           startIcon={<AddIcon />}
           onClick={() => setRegisterOpen(true)}
-          sx={{ fontWeight: 700 }}
+          sx={{ fontWeight: 700, minHeight: 44 }}
         >
           Registrar Nueva Mascota
         </Button>
@@ -92,42 +128,49 @@ export const MyPetsPage: React.FC = () => {
 
       {/* Offline Alert if working disconnected */}
       {isOffline && (
-        <Alert
-          severity="warning"
-          icon={<OfflineIcon />}
-          sx={{ mb: 3, borderRadius: 2 }}
-        >
+        <Alert severity="warning" icon={<OfflineIcon />} sx={{ mb: 3, borderRadius: 2 }}>
           <strong>Modo Sin Conexión Activado:</strong> Estás consultando la copia local de tus mascotas y fichas médicas sincronizada en tu dispositivo. Puedes ver vacunas y números de microchip sin problemas en la clínica.
         </Alert>
       )}
 
-      {/* Info notice about dynamic wander radius */}
+      {/* Info notice about Green Home Radio & Lost Radar */}
       <Paper
         elevation={0}
         sx={{
           p: 2,
           mb: 4,
           borderRadius: 3,
-          backgroundColor: 'primary.50',
+          backgroundColor: (theme) =>
+            theme.palette.mode === 'dark' ? 'rgba(37, 99, 235, 0.14)' : 'primary.50',
           border: '1px solid',
-          borderColor: 'primary.200',
+          borderColor: (theme) =>
+            theme.palette.mode === 'dark' ? 'rgba(59, 130, 246, 0.35)' : 'primary.200',
         }}
       >
         <Stack direction="row" spacing={1.5} alignItems="flex-start">
           <InfoIcon color="primary" sx={{ mt: 0.2 }} />
           <Box>
-            <Typography variant="subtitle2" fontWeight="700" color="primary.dark">
-              ¿Cómo funciona el Radar de Pérdida en UbicaDog?
+            <Typography
+              variant="subtitle2"
+              fontWeight="800"
+              sx={{
+                color: (theme) => (theme.palette.mode === 'dark' ? '#93C5FD' : 'primary.dark'),
+                mb: 0.3,
+              }}
+            >
+              ¿Cómo funcionan el Radio Hogar Verde y el Radar de Pérdida?
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              Al presionar el botón <strong>"ACTIVAR: MI MASCOTA ESTÁ PERDIDA"</strong>, el sistema ancla el origen en tu hogar o última coordenada vista, proyecta una onda expansiva en tiempo real y calcula un radio que <strong>aumenta diariamente</strong> según la especie y tamaño, notificando automáticamente a los vecinos en ese perímetro.
+              Con tu <strong>Placa QR Oficial o Plan Tutor Pro</strong>, una vez descargado el QR aparece el botón{' '}
+              <strong>"Activar radio hogar"</strong> que pinta un círculo verde de 150m sobre tu casa en el mapa indicando que tu mascota sigue segura en el hogar. Si alguien escanea su QR fuera de esa zona,{' '}
+              <strong>pasa automáticamente a Mascota Perdida, el radio verde se apaga</strong> y se enciende la onda roja expansiva notificando a tus vecinos.
             </Typography>
           </Box>
         </Stack>
       </Paper>
 
       {/* Pet Cards List */}
-      {loading ? (
+      {loading && pets.length === 0 ? (
         <Box display="flex" justifyContent="center" py={8}>
           <CircularProgress />
         </Box>
@@ -140,18 +183,25 @@ export const MyPetsPage: React.FC = () => {
           <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 450, mx: 'auto', mb: 3 }}>
             Registra a tus perros o gatos con su dirección de hogar y fotos para tenerlos protegidos ante cualquier eventualidad.
           </Typography>
-          <Button variant="contained" color="primary" onClick={() => setRegisterOpen(true)}>
+          <Button
+            variant="contained"
+            color="primary"
+            onClick={() => setRegisterOpen(true)}
+            sx={{ minHeight: 44, fontWeight: 700 }}
+          >
             Registrar mi primera mascota
           </Button>
         </Paper>
       ) : (
-        <Grid container spacing={3}>
+        <Grid container spacing={3} alignItems="stretch">
           {pets.map((pet) => (
             <Grid item xs={12} sm={6} md={4} key={pet.id}>
               <LostPetRadiusCard
                 pet={pet}
                 onStatusToggled={fetchPets}
                 onBoostClick={(p) => setBoostPet(p)}
+                onEditClick={(p) => setEditingPet(p)}
+                onFlyerClick={(p) => setFlyerPet(p)}
               />
             </Grid>
           ))}
@@ -165,11 +215,28 @@ export const MyPetsPage: React.FC = () => {
         onPetRegistered={fetchPets}
       />
 
-      {/* Stripe Geofence Boost Modal */}
+      {/* Edit Pet Modal */}
+      <EditPetDialog
+        open={Boolean(activeEditingPet)}
+        pet={activeEditingPet}
+        onClose={() => setEditingPet(null)}
+        onPetUpdated={fetchPets}
+      />
+
+      {/* Automatic Rescue Flyer / Poster Generator ($990 CLP or Free in Pro) */}
+      <PetFlyerDialog
+        open={Boolean(activeFlyerPet)}
+        pet={activeFlyerPet}
+        onClose={() => setFlyerPet(null)}
+        onUnlocked={fetchPets}
+      />
+
+      {/* 72h Emergency Red Alert Pass ($1.990 CLP) */}
       <StripeBoostModal
-        open={Boolean(boostPet)}
+        open={Boolean(activeBoostPet)}
         onClose={() => setBoostPet(null)}
-        pet={boostPet}
+        pet={activeBoostPet}
+        onBoostActivated={fetchPets}
       />
     </Container>
   );
