@@ -7,7 +7,6 @@ import {
   Stack,
   Button,
   IconButton,
-  Collapse,
   TextField,
   InputAdornment,
   List,
@@ -16,12 +15,12 @@ import {
   ListItemText,
   CircularProgress,
   Divider,
+  Tooltip,
 } from '@mui/material';
 import {
   AddLocationAlt as ReportIcon,
   Warning as WarningIcon,
-  ExpandMore as ExpandMoreIcon,
-  ExpandLess as ExpandLessIcon,
+  ChevronLeft as CompressLeftIcon,
   Search as SearchIcon,
   Close as ClearIcon,
   Security as SecurityIcon,
@@ -57,7 +56,7 @@ export const MapPage: React.FC<MapPageProps> = ({
 
   const [speciesFilter, setSpeciesFilter] = useState<'all' | 'dog' | 'cat' | 'other'>('all');
   const [collarFilter] = useState<'all' | 'with_collar' | 'no_collar'>('all');
-  const [radarRadiusKm, setRadarRadiusKm] = useState<number | null>(15);
+  const [radarRadiusKm, setRadarRadiusKm] = useState<number>(5);
   const [currentUserCoords, setCurrentUserCoords] = useState<{ lat: number; lng: number } | null>(
     user?.homeLatitude && user?.homeLongitude ? { lat: user.homeLatitude, lng: user.homeLongitude } : null
   );
@@ -287,10 +286,20 @@ export const MapPage: React.FC<MapPageProps> = ({
           onClick={() => setFlyToCoords({ lat: homeLocation.lat, lng: homeLocation.lng })}
           sx={{
             position: 'absolute',
-            bottom: { xs: 80, sm: 24 },
+            bottom: { xs: 82, sm: 24 },
             left: { xs: 16, sm: 24 },
             zIndex: 1000,
             backdropFilter: 'blur(8px)',
+            bgcolor:
+              activeHomeRadioPets.length > 0
+                ? undefined
+                : (theme) =>
+                    theme.palette.mode === 'dark'
+                      ? 'rgba(17, 24, 39, 0.92)'
+                      : 'rgba(255, 255, 255, 0.95)',
+            color: activeHomeRadioPets.length > 0 ? undefined : 'text.primary',
+            border: activeHomeRadioPets.length > 0 ? undefined : '1px solid',
+            borderColor: 'divider',
             boxShadow: 2,
             fontWeight: 800,
           }}
@@ -406,168 +415,194 @@ export const MapPage: React.FC<MapPageProps> = ({
         )}
       </Box>
 
-      {/* Floating Control Overlay - Live Radar, Green Home Radio & Lost Pets */}
+      {/* Floating Control Overlay - Below Zoom Buttons on Mobile, Compresses Right-to-Left to Symbol Only */}
       <Paper
         elevation={4}
         sx={{
           position: 'absolute',
-          top: { xs: 68, sm: 16 },
-          right: { xs: 12, sm: 16 },
-          left: 'auto',
+          top: { xs: 88, sm: 16 },
+          left: { xs: 10, sm: 'auto' },
+          right: { xs: 'auto', sm: 16 },
           zIndex: 999,
-          p: { xs: 1.5, sm: 2 },
-          borderRadius: 3,
+          borderRadius: panelCollapsed ? '12px' : 3,
+          overflow: 'hidden',
           backdropFilter: 'blur(10px)',
           backgroundColor: (theme) =>
-            theme.palette.mode === 'dark' ? 'rgba(17, 24, 39, 0.94)' : 'rgba(255, 255, 255, 0.94)',
-          maxWidth: { xs: 'calc(100vw - 24px)', sm: 365 },
-          width: { xs: 'calc(100vw - 24px)', sm: 365 },
-          transition: 'all 0.2s ease',
+            theme.palette.mode === 'dark' ? 'rgba(17, 24, 39, 0.94)' : 'rgba(255, 255, 255, 0.95)',
+          width: panelCollapsed ? 44 : { xs: 'calc(100vw - 20px)', sm: 365 },
+          maxWidth: panelCollapsed ? 44 : { xs: 'calc(100vw - 20px)', sm: 365 },
+          height: panelCollapsed ? 44 : 'auto',
+          maxHeight: panelCollapsed ? 44 : 460,
+          minHeight: 44,
+          transition:
+            'width 0.28s cubic-bezier(0.4, 0, 0.2, 1), max-width 0.28s cubic-bezier(0.4, 0, 0.2, 1), max-height 0.28s cubic-bezier(0.4, 0, 0.2, 1), border-radius 0.25s ease',
         }}
       >
-        <Stack direction="row" justifyContent="space-between" alignItems="center" mb={panelCollapsed ? 0 : 1}>
-          <Box display="flex" alignItems="center" gap={1}>
-            <WarningIcon color="error" fontSize="small" />
-            <Typography variant="subtitle2" fontWeight="800">
-              Radar en Vivo
-            </Typography>
-          </Box>
-          <Box display="flex" alignItems="center" gap={0.5}>
-            <Chip
-              label={`${filteredLostPets.length} Perdidos • ${filteredSightings.length} Vistos`}
-              size="small"
-              color="error"
-              variant="outlined"
-              sx={{ fontWeight: 700, fontSize: '0.75rem' }}
-            />
+        {panelCollapsed ? (
+          <Tooltip title="Abrir Radar en Vivo" placement="right">
             <IconButton
-              size="small"
-              onClick={() => setPanelCollapsed(!panelCollapsed)}
-              aria-label={panelCollapsed ? 'Expandir panel de filtros' : 'Minimizar panel de filtros'}
-              sx={{ p: 0.5 }}
+              onClick={() => setPanelCollapsed(false)}
+              aria-label="Abrir Radar en Vivo"
+              sx={{
+                width: 44,
+                height: 44,
+                borderRadius: '12px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
             >
-              {panelCollapsed ? <ExpandMoreIcon fontSize="small" /> : <ExpandLessIcon fontSize="small" />}
+              <WarningIcon color="error" fontSize="small" />
             </IconButton>
-          </Box>
-        </Stack>
-
-        <Collapse in={!panelCollapsed}>
-          <Box pt={0.5}>
-            {/* Species Filters */}
-            <Typography variant="caption" fontWeight="800" color="text.secondary" display="block" mb={0.5}>
-              ESPECIES:
-            </Typography>
-            <Stack direction="row" spacing={0.8} mb={1.2}>
-              <Chip
-                label="Todos"
-                size="small"
-                color={speciesFilter === 'all' ? 'primary' : 'default'}
-                onClick={() => setSpeciesFilter('all')}
-                clickable
-              />
-              <Chip
-                label="🐶 Perros"
-                size="small"
-                color={speciesFilter === 'dog' ? 'primary' : 'default'}
-                onClick={() => setSpeciesFilter('dog')}
-                clickable
-              />
-              <Chip
-                label="🐱 Gatos"
-                size="small"
-                color={speciesFilter === 'cat' ? 'primary' : 'default'}
-                onClick={() => setSpeciesFilter('cat')}
-                clickable
-              />
-            </Stack>
-
-            {/* Location-Anchored Radar Radius Filter */}
-            <Typography variant="caption" fontWeight="800" color="text.secondary" display="block" mb={0.5}>
-              {radarAnchor ? 'RADIO DESDE TU UBICACIÓN:' : 'RADIO DE BÚSQUEDA:'}
-            </Typography>
-            <Stack direction="row" spacing={0.6} flexWrap="wrap" gap={0.5}>
-              {[
-                { label: '1 km', value: 1 },
-                { label: '3 km', value: 3 },
-                { label: '5 km', value: 5 },
-                { label: '10 km', value: 10 },
-                { label: '15 km', value: 15 },
-                { label: 'Global', value: null },
-              ].map((r) => (
-                <Chip
-                  key={r.label}
-                  label={r.label}
-                  size="small"
-                  color={radarRadiusKm === r.value ? 'error' : 'default'}
-                  variant={radarRadiusKm === r.value ? 'filled' : 'outlined'}
-                  onClick={() => setRadarRadiusKm(r.value)}
-                  clickable
-                  sx={{ fontWeight: 700, fontSize: '0.72rem' }}
-                />
-              ))}
-            </Stack>
-
-            {/* GREEN HOME RADIO OPTION FOR REGISTERED PETS */}
-            {user && myPets.length > 0 && (
-              <>
-                <Divider sx={{ my: 1.4 }} />
-                <Typography variant="caption" fontWeight="800" color="success.main" display="block" mb={0.6}>
-                  🟢 RADIO HOGAR (MASCOTA EN CASA • 150m):
+          </Tooltip>
+        ) : (
+          <Box
+            sx={{
+              width: { xs: 'calc(100vw - 20px)', sm: 365 },
+              boxSizing: 'border-box',
+              p: { xs: 1.5, sm: 2 },
+            }}
+          >
+            <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
+              <Box display="flex" alignItems="center" gap={1}>
+                <WarningIcon color="error" fontSize="small" />
+                <Typography variant="subtitle2" fontWeight="800">
+                  Radar en Vivo
                 </Typography>
+              </Box>
+              <Box display="flex" alignItems="center" gap={0.5}>
+                <Chip
+                  label={`${filteredLostPets.length} Perdidos • ${filteredSightings.length} Vistos`}
+                  size="small"
+                  color="error"
+                  variant="outlined"
+                  sx={{ fontWeight: 700, fontSize: '0.75rem' }}
+                />
+                <IconButton
+                  onClick={() => setPanelCollapsed(true)}
+                  aria-label="Comprimir Radar en Vivo"
+                  sx={{ minWidth: 44, minHeight: 44, mr: -1, my: -0.75 }}
+                >
+                  <CompressLeftIcon fontSize="small" />
+                </IconButton>
+              </Box>
+            </Stack>
 
-                {eligibleHomeRadioPets.length > 0 ? (
-                  <Stack spacing={0.8}>
-                    {eligibleHomeRadioPets.map((pet) => (
-                      <Button
-                        key={pet.id}
-                        fullWidth
-                        size="small"
-                        color="success"
-                        variant={pet.homeRadioActive ? 'contained' : 'outlined'}
-                        disabled={togglingHomePetId === pet.id}
-                        startIcon={
-                          togglingHomePetId === pet.id ? (
-                            <CircularProgress size={15} color="inherit" />
-                          ) : (
-                            <RadarIcon fontSize="small" />
-                          )
-                        }
-                        onClick={() => handleTogglePetHomeRadio(pet)}
-                        sx={{ fontWeight: 800, minHeight: 40, fontSize: '0.78rem', justifyContent: 'flex-start' }}
-                      >
-                        {pet.homeRadioActive
-                          ? `🟢 ${pet.name} en Hogar (Radio Activo)`
-                          : `Activar radio hogar (${pet.name})`}
-                      </Button>
-                    ))}
-                  </Stack>
-                ) : myPets.some((p) => !p.isLost) ? (
-                  <Button
-                    fullWidth
+            <Box pt={0.5}>
+              {/* Species Filters */}
+              <Typography variant="caption" fontWeight="800" color="text.secondary" display="block" mb={0.5}>
+                ESPECIES:
+              </Typography>
+              <Stack direction="row" spacing={0.8} mb={1.2}>
+                <Chip
+                  label="Todos"
+                  size="small"
+                  color={speciesFilter === 'all' ? 'primary' : 'default'}
+                  onClick={() => setSpeciesFilter('all')}
+                  clickable
+                />
+                <Chip
+                  label="🐶 Perros"
+                  size="small"
+                  color={speciesFilter === 'dog' ? 'primary' : 'default'}
+                  onClick={() => setSpeciesFilter('dog')}
+                  clickable
+                />
+                <Chip
+                  label="🐱 Gatos"
+                  size="small"
+                  color={speciesFilter === 'cat' ? 'primary' : 'default'}
+                  onClick={() => setSpeciesFilter('cat')}
+                  clickable
+                />
+              </Stack>
+
+              {/* Location-Anchored Radar Radius Filter: strictly 1 km, 3 km, 5 km, 10 km */}
+              <Typography variant="caption" fontWeight="800" color="text.secondary" display="block" mb={0.5}>
+                {radarAnchor ? 'RADIO DESDE TU UBICACIÓN:' : 'RADIO DE BÚSQUEDA:'}
+              </Typography>
+              <Stack direction="row" spacing={0.8} flexWrap="wrap" gap={0.5}>
+                {[
+                  { label: '1 km', value: 1 },
+                  { label: '3 km', value: 3 },
+                  { label: '5 km', value: 5 },
+                  { label: '10 km', value: 10 },
+                ].map((r) => (
+                  <Chip
+                    key={r.label}
+                    label={r.label}
                     size="small"
-                    variant="outlined"
-                    color="inherit"
-                    startIcon={<LockIcon fontSize="small" />}
-                    onClick={() => navigate('/my-pets')}
-                    sx={{
-                      fontWeight: 700,
-                      minHeight: 40,
-                      fontSize: '0.75rem',
-                      textAlign: 'left',
-                      justifyContent: 'flex-start',
-                    }}
-                  >
-                    Requiere Placa QR o Plan Pro + Descargar QR
-                  </Button>
-                ) : (
-                  <Typography variant="caption" color="error.main" fontWeight="700">
-                    🚨 Radio Hogar apagado automáticamente: mascota en alerta de pérdida.
+                    color={radarRadiusKm === r.value ? 'error' : 'default'}
+                    variant={radarRadiusKm === r.value ? 'filled' : 'outlined'}
+                    onClick={() => setRadarRadiusKm(r.value)}
+                    clickable
+                    sx={{ fontWeight: 700, fontSize: '0.75rem' }}
+                  />
+                ))}
+              </Stack>
+
+              {/* GREEN HOME RADIO OPTION FOR REGISTERED PETS */}
+              {user && myPets.length > 0 && (
+                <>
+                  <Divider sx={{ my: 1.4 }} />
+                  <Typography variant="caption" fontWeight="800" color="success.main" display="block" mb={0.6}>
+                    🟢 RADIO HOGAR (MASCOTA EN CASA • 150m):
                   </Typography>
-                )}
-              </>
-            )}
+
+                  {eligibleHomeRadioPets.length > 0 ? (
+                    <Stack spacing={0.8}>
+                      {eligibleHomeRadioPets.map((pet) => (
+                        <Button
+                          key={pet.id}
+                          fullWidth
+                          size="small"
+                          color="success"
+                          variant={pet.homeRadioActive ? 'contained' : 'outlined'}
+                          disabled={togglingHomePetId === pet.id}
+                          startIcon={
+                            togglingHomePetId === pet.id ? (
+                              <CircularProgress size={15} color="inherit" />
+                            ) : (
+                              <RadarIcon fontSize="small" />
+                            )
+                          }
+                          onClick={() => handleTogglePetHomeRadio(pet)}
+                          sx={{ fontWeight: 800, minHeight: 40, fontSize: '0.78rem', justifyContent: 'flex-start' }}
+                        >
+                          {pet.homeRadioActive
+                            ? `🟢 ${pet.name} en Hogar (Radio Activo)`
+                            : `Activar radio hogar (${pet.name})`}
+                        </Button>
+                      ))}
+                    </Stack>
+                  ) : myPets.some((p) => !p.isLost) ? (
+                    <Button
+                      fullWidth
+                      size="small"
+                      variant="outlined"
+                      color="inherit"
+                      startIcon={<LockIcon fontSize="small" />}
+                      onClick={() => navigate('/my-pets')}
+                      sx={{
+                        fontWeight: 700,
+                        minHeight: 40,
+                        fontSize: '0.75rem',
+                        textAlign: 'left',
+                        justifyContent: 'flex-start',
+                      }}
+                    >
+                      Requiere Placa QR o Plan Pro + Descargar QR
+                    </Button>
+                  ) : (
+                    <Typography variant="caption" color="error.main" fontWeight="700">
+                      🚨 Radio Hogar apagado automáticamente: mascota en alerta de pérdida.
+                    </Typography>
+                  )}
+                </>
+              )}
+            </Box>
           </Box>
-        </Collapse>
+        )}
       </Paper>
 
       {/* Floating Bottom Action for Street Sighting */}
