@@ -10,6 +10,7 @@ import authRoutes from './routes/authRoutes.js';
 import petRoutes from './routes/petRoutes.js';
 import sightingRoutes from './routes/sightingRoutes.js';
 import stripeRoutes from './routes/stripeRoutes.js';
+import paymentRoutes from './routes/paymentRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import veterinaryRoutes from './routes/veterinaryRoutes.js';
 import storeRoutes from './routes/storeRoutes.js';
@@ -45,6 +46,7 @@ app.use(cors({ origin: '*' }));
 app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), handleStripeWebhook);
 
 app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true }));
 app.use(authMiddleware);
 
 // API Routes
@@ -52,6 +54,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/pets', petRoutes);
 app.use('/api/sightings', sightingRoutes);
 app.use('/api/stripe', stripeRoutes);
+app.use('/api/payments', paymentRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/veterinaries', veterinaryRoutes);
 app.use('/api/stores', storeRoutes);
@@ -91,7 +94,7 @@ server.listen(PORT, () => {
   console.log(`🛰️  Real-time Radar Socket.io active`);
   console.log(`🏥 Veterinary directory & OSM GPS search active`);
   console.log(`🛍️  Pet Store B2B plans active ($5.000 / $10.000)`);
-  console.log(`💳 Stripe Subscriptions active`);
+  console.log(`💳 Payment Gateways active (Mercado Pago Chile & Flow.cl)`);
   console.log(`🛡️  Admin portal endpoints mounted at /api/admin`);
   console.log(`===============================================`);
   void bootstrapDatabase();

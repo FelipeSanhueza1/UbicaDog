@@ -46,6 +46,7 @@ import { Pet } from '../../types';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { PetPhotoFrame } from '../Common/PetPhotoFrame';
+import { PaymentCheckoutTarget } from '../Payments/PaymentGatewayDialog';
 
 interface LostPetRadiusCardProps {
   pet: Pet;
@@ -53,6 +54,7 @@ interface LostPetRadiusCardProps {
   onBoostClick: (pet: Pet) => void;
   onEditClick?: (pet: Pet) => void;
   onFlyerClick?: (pet: Pet) => void;
+  onOpenPaymentCheckout?: (target: PaymentCheckoutTarget) => void;
 }
 
 export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
@@ -61,6 +63,7 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
   onBoostClick,
   onEditClick,
   onFlyerClick,
+  onOpenPaymentCheckout,
 }) => {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -105,6 +108,27 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
       setQrDialogFeedback({
         severity: 'error',
         text: 'Ingresa tu dirección completa (calle, número y comuna) para despachar la placa metálica.',
+      });
+      return;
+    }
+
+    if (onOpenPaymentCheckout) {
+      setQrDialogFeedback(null);
+      setQrOpen(false);
+      onOpenPaymentCheckout({
+        productType: variant === 'physical' ? 'plate_physical' : 'plate_digital',
+        title:
+          variant === 'physical'
+            ? `Placa Metálica Grabada + Envío (${pet.name})`
+            : `Kit Placa QR Digital Oficial (${pet.name})`,
+        subtitle:
+          variant === 'physical'
+            ? `Despacho a: ${shippingAddress.trim()} • Incluye QR digital y Radio Hogar Verde`
+            : 'Descarga inmediata alta resolución + desbloqueo de Radio Hogar Verde (150m)',
+        priceLabel: variant === 'physical' ? '$7.990 CLP' : '$4.500 CLP',
+        petId: pet.id,
+        shippingAddress: variant === 'physical' ? shippingAddress.trim() : undefined,
+        returnPath: '/my-pets',
       });
       return;
     }

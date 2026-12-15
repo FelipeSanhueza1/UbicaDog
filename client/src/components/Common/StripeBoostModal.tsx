@@ -21,12 +21,14 @@ import {
 } from '@mui/icons-material';
 import { api } from '../../services/api';
 import { Pet } from '../../types';
+import { PaymentCheckoutTarget } from '../Payments/PaymentGatewayDialog';
 
 interface StripeBoostModalProps {
   open: boolean;
   onClose: () => void;
   pet: Pet | null;
   onBoostActivated?: () => void;
+  onOpenPaymentCheckout?: (target: PaymentCheckoutTarget) => void;
 }
 
 export const StripeBoostModal: React.FC<StripeBoostModalProps> = ({
@@ -34,6 +36,7 @@ export const StripeBoostModal: React.FC<StripeBoostModalProps> = ({
   onClose,
   pet,
   onBoostActivated,
+  onOpenPaymentCheckout,
 }) => {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -41,6 +44,18 @@ export const StripeBoostModal: React.FC<StripeBoostModalProps> = ({
 
   const handleActivateRedAlert = async () => {
     if (!pet) return;
+    if (onOpenPaymentCheckout) {
+      onClose();
+      onOpenPaymentCheckout({
+        productType: 'red_alert_72h',
+        title: `Pase Alerta Roja 72 Horas (${pet.name})`,
+        subtitle: 'Pin rojo prioritario por 72h + Notificación Push masiva en 5 km',
+        priceLabel: '$1.990 CLP',
+        petId: pet.id,
+        returnPath: '/my-pets',
+      });
+      return;
+    }
     setLoading(true);
     setErrorMsg(null);
     setSuccessMsg(null);

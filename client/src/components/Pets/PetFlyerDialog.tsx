@@ -24,12 +24,14 @@ import {
 import { Pet } from '../../types';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
+import { PaymentCheckoutTarget } from '../Payments/PaymentGatewayDialog';
 
 interface PetFlyerDialogProps {
   open: boolean;
   pet: Pet | null;
   onClose: () => void;
   onUnlocked: () => void;
+  onOpenPaymentCheckout?: (target: PaymentCheckoutTarget) => void;
 }
 
 function loadImage(url: string): Promise<HTMLImageElement> {
@@ -47,6 +49,7 @@ export const PetFlyerDialog: React.FC<PetFlyerDialogProps> = ({
   pet,
   onClose,
   onUnlocked,
+  onOpenPaymentCheckout,
 }) => {
   const { user } = useAuth();
   const [unlocking, setUnlocking] = useState(false);
@@ -62,6 +65,19 @@ export const PetFlyerDialog: React.FC<PetFlyerDialogProps> = ({
   const contactPhone = user?.phone || '+56 9 9988 7766';
 
   const handleUnlockFlyer = async () => {
+    if (!isPaidPlan && onOpenPaymentCheckout) {
+      onClose();
+      onOpenPaymentCheckout({
+        productType: 'flyer',
+        title: `Afiche / Flyer Automático (${pet.name})`,
+        subtitle: 'Imagen PNG vertical para Instagram/WhatsApp + Cartel A4 imprimible con QR',
+        priceLabel: '$990 CLP',
+        petId: pet.id,
+        returnPath: '/my-pets',
+      });
+      return;
+    }
+
     setUnlocking(true);
     setStatusMsg(null);
     try {

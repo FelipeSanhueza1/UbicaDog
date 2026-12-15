@@ -24,18 +24,32 @@ import {
   QrCode2 as QrIcon,
   LocalFireDepartment as FireIcon,
   AutoAwesome as FlyerIcon,
+  AccountBalanceWallet as WalletIcon,
 } from '@mui/icons-material';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { SubscriptionPlan } from '../types';
+import {
+  PaymentCheckoutTarget,
+  PaymentGatewayDialog,
+} from '../components/Payments/PaymentGatewayDialog';
+import { useVerifyCheckoutReturn } from '../components/Payments/useVerifyCheckoutReturn';
 
 export const PricingPlansPage: React.FC = () => {
   const { user, refreshUser } = useAuth();
+  const navigate = useNavigate();
+
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [subscribingId, setSubscribingId] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [checkoutTarget, setCheckoutTarget] = useState<PaymentCheckoutTarget | null>(null);
+
+  const { checkoutBanner, setCheckoutBanner, verifyingOrder } = useVerifyCheckoutReturn({
+    refreshUser,
+  });
 
   const fetchPlans = async () => {
     try {
@@ -50,65 +64,48 @@ export const PricingPlansPage: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchPlans();
-
-    // Check URL parameters for Stripe checkout redirect return
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('checkout_success') === 'true') {
-      const tier = params.get('tier');
-      setSuccessMsg(
-        tier
-          ? `¡Pago recibido con éxito! Tu cuenta ha sido activada en el plan ${tier.toUpperCase()}.`
-          : '¡Pago confirmado con éxito! Tu suscripción se encuentra activa.'
-      );
-      refreshUser();
-      window.history.replaceState({}, document.title, window.location.pathname);
-    } else if (params.get('checkout_cancel') === 'true') {
-      setErrorMsg('El proceso de checkout de Stripe fue cancelado. No se efectuó ningún cobro.');
-      window.history.replaceState({}, document.title, window.location.pathname);
-    }
+    void fetchPlans();
   }, []);
 
-  const handleSubscribe = async (tierId: string) => {
+  const handleSelectPlan = async (plan: SubscriptionPlan) => {
     if (!user) {
-      window.location.href = '/login';
+      navigate('/login');
       return;
     }
 
-    setSubscribingId(tierId);
     setSuccessMsg(null);
     setErrorMsg(null);
 
-    try {
-      if (tierId === 'free') {
-        const res = await api.post('/subscriptions/subscribe', { tier: tierId });
+    if (plan.id === 'free' || plan.priceClp === 0) {
+      setSubscribingId(plan.id);
+      try {
+        const res = await api.post('/subscriptions/subscribe', { tier: plan.id });
         setSuccessMsg(res.data.message);
         await refreshUser();
-      } else {
-        // Initiate Stripe Checkout session
-        const res = await api.post('/stripe/create-checkout-session', {
-          tier: tierId,
-          type: tierId,
-        });
-
-        if (res.data?.url) {
-          window.location.href = res.data.url;
-        } else {
-          // Direct fallback
-          const subRes = await api.post('/subscriptions/subscribe', { tier: tierId });
-          setSuccessMsg(subRes.data.message);
-          await refreshUser();
-        }
+      } catch (err: any) {
+        setErrorMsg(
+          err.response?.data?.error || 'No se pudo cambiar al plan gratuito. Intenta nuevamente.'
+        );
+      } finally {
+        setSubscribingId(null);
       }
-    } catch (err: any) {
-      setErrorMsg(
-        err.response?.data?.error ||
-          err.message ||
-          'Error de red o pasarela al procesar la suscripción. Intenta nuevamente.'
-      );
-    } finally {
-      setSubscribingId(null);
+      return;
     }
+
+    // Open Chilean dual payment selector (Mercado Pago Chile & Flow.cl)
+    setCheckoutTarget({
+      productType: 'subscription',
+      title: plan.name,
+      subtitle:
+        plan.id === 'pro_annual'
+          ? 'Suscripción anual UbicaDog • Ahorras 3 meses completos'
+          : plan.id === 'family_pack'
+          ? 'Hasta 3 tutores simultáneos vinculados al hogar'
+          : 'Protección completa mensual para todas tus mascotas',
+      priceLabel: plan.priceLabel,
+      tier: plan.id,
+      returnPath: '/pricing',
+    });
   };
 
   const displayedPlans = plans.filter((p) => p.target === 'owner');
@@ -117,19 +114,59 @@ export const PricingPlansPage: React.FC = () => {
     <Container maxWidth="xl" sx={{ py: 6 }}>
       {/* Title */}
       <Box textAlign="center" mb={5}>
-        <Chip
-          label="100% Enfoque en Rescate • Suscripciones y Pases de Emergencia"
-          color="primary"
-          variant="outlined"
-          sx={{ fontWeight: 800, mb: 2 }}
-        />
+        <Stack
+          direction="row"
+          spacing={1}
+          justifyContent="center"
+          flexWrap="wrap"
+          gap={1}
+          mb={2}
+        >
+          <Chip
+            label="100% Enfoque en Rescate"
+            color="primary"
+            variant="outlined"
+            sx={{ fontWeight: 800 }}
+          />
+          <Chip
+            icon={<WalletIcon sx={{ fontSize: '16px !important' }} />}
+            label="Mercado Pago Chile & Flow.cl (Webpay / CuentaRUT / MACH)"
+            color="success"
+            variant="outlined"
+            sx={{ fontWeight: 800 }}
+          />
+        </Stack>
         <Typography variant="h3" fontWeight="900" gutterBottom>
           Planes y Protección UbicaDog
         </Typography>
-        <Typography variant="h6" color="text.secondary" sx={{ maxWidth: 680, mx: 'auto', fontWeight: 500 }}>
+        <Typography
+          variant="h6"
+          color="text.secondary"
+          sx={{ maxWidth: 680, mx: 'auto', fontWeight: 500 }}
+        >
           Mantén a tus mascotas seguras con Radio Hogar Verde (150m), Placas QR inteligentes, alertas familiares simultáneas y ondas de rescate prioritarias.
         </Typography>
       </Box>
+
+      {verifyingOrder && (
+        <Alert
+          severity="info"
+          icon={<CircularProgress size={18} />}
+          sx={{ mb: 4, borderRadius: 2 }}
+        >
+          Confirmando tu pago con la pasarela chilena y activando tu plan...
+        </Alert>
+      )}
+
+      {checkoutBanner && (
+        <Alert
+          severity={checkoutBanner.severity}
+          onClose={() => setCheckoutBanner(null)}
+          sx={{ mb: 4, borderRadius: 2 }}
+        >
+          {checkoutBanner.text}
+        </Alert>
+      )}
 
       {successMsg && (
         <Alert severity="success" onClose={() => setSuccessMsg(null)} sx={{ mb: 4, borderRadius: 2 }}>
@@ -190,7 +227,13 @@ export const PricingPlansPage: React.FC = () => {
                   )}
 
                   <CardContent sx={{ p: 3.5, flexGrow: 1 }}>
-                    <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.5} gap={1}>
+                    <Stack
+                      direction="row"
+                      justifyContent="space-between"
+                      alignItems="center"
+                      mb={0.5}
+                      gap={1}
+                    >
                       <Typography variant="overline" color="text.secondary" fontWeight="700">
                         {plan.id === 'family_pack' ? 'HOGAR MÚLTIPLE' : 'MEMBRESÍA TUTOR'}
                       </Typography>
@@ -239,7 +282,7 @@ export const PricingPlansPage: React.FC = () => {
                       size="large"
                       variant={plan.popular ? 'contained' : 'outlined'}
                       color="primary"
-                      onClick={() => handleSubscribe(plan.id)}
+                      onClick={() => handleSelectPlan(plan)}
                       disabled={isCurrent || subscribingId === plan.id}
                       startIcon={
                         subscribingId === plan.id ? (
@@ -253,7 +296,7 @@ export const PricingPlansPage: React.FC = () => {
                       {isCurrent
                         ? 'Tu Plan Actual'
                         : subscribingId === plan.id
-                        ? 'Procesando...'
+                        ? 'Actualizando...'
                         : plan.priceClp === 0
                         ? 'Comenzar Gratis'
                         : `Elegir ${plan.priceLabel}`}
@@ -272,7 +315,7 @@ export const PricingPlansPage: React.FC = () => {
           Compras Únicas y Pases de Emergencia (Sin Mensualidad)
         </Typography>
         <Typography variant="body2" color="text.secondary" textAlign="center" mb={3}>
-          Disponibles directamente desde la tarjeta de cada mascota en <strong>Mis Mascotas</strong>.
+          Disponibles directamente desde la tarjeta de cada mascota en <strong>Mis Mascotas</strong> pagando con Mercado Pago Chile o Flow.cl.
         </Typography>
 
         <Grid container spacing={3}>
@@ -328,6 +371,13 @@ export const PricingPlansPage: React.FC = () => {
           </Grid>
         </Grid>
       </Box>
+
+      {/* Dual Chilean Payment Gateway Selector Modal */}
+      <PaymentGatewayDialog
+        open={Boolean(checkoutTarget)}
+        target={checkoutTarget}
+        onClose={() => setCheckoutTarget(null)}
+      />
     </Container>
   );
 };

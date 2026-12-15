@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import Stripe from 'stripe';
 import { AuthenticatedRequest } from '../middleware/auth.js';
 import { prisma } from '../services/prisma.js';
+import { resolveSafeReturnUrl } from '../services/paymentService.js';
 import { SubscriptionTier } from '../types/index.js';
 
 const stripeSecret = process.env.STRIPE_SECRET_KEY || 'sk_test_placeholder';
@@ -24,15 +25,19 @@ export async function createCheckoutSession(req: AuthenticatedRequest, res: Resp
     };
 
     const parsedAmount = Number(amount) || defaultAmounts[selectedTier] || 5000;
-    const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
+    const safePricingReturnUrl = resolveSafeReturnUrl({
+      requestedReturnUrl: req.body?.returnUrl,
+      requestOrigin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+      defaultPath: '/pricing',
+    });
 
-    // In demo / test mode without active live keys, return simulated checkout confirmation
+    // In demo / test mode without active live keys, return simulated checkout confirmation on the SAME origin
     if (stripeSecret.includes('placeholder')) {
       return res.json({
         sessionId: `cs_simulated_${Date.now()}`,
-        url: `${clientUrl}/pricing?checkout_success=true&tier=${selectedTier}&amount=${parsedAmount}`,
+        url: `${safePricingReturnUrl}?checkout_success=true&tier=${selectedTier}&amount=${parsedAmount}`,
         simulated: true,
-        message: 'Sesión de pago Stripe iniciada (Modo de demostración seguro).',
+        message: 'Sesión de pago iniciada (Modo de demostración seguro).',
       });
     }
 
@@ -52,8 +57,8 @@ export async function createCheckoutSession(req: AuthenticatedRequest, res: Resp
         },
       ],
       mode: 'payment',
-      success_url: `${clientUrl}/pricing?checkout_success=true&session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${clientUrl}/pricing?checkout_cancel=true`,
+      success_url: `${safePricingReturnUrl}?checkout_success=true&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${safePricingReturnUrl}?checkout_cancel=true`,
       customer_email: req.user?.email,
       metadata: {
         userId: req.user?.id || 'guest',

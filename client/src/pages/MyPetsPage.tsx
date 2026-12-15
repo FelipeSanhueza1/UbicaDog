@@ -25,16 +25,22 @@ import { RegisterPetDialog } from '../components/Pets/RegisterPetDialog';
 import { EditPetDialog } from '../components/Pets/EditPetDialog';
 import { PetFlyerDialog } from '../components/Pets/PetFlyerDialog';
 import { StripeBoostModal } from '../components/Common/StripeBoostModal';
+import {
+  PaymentCheckoutTarget,
+  PaymentGatewayDialog,
+} from '../components/Payments/PaymentGatewayDialog';
+import { useVerifyCheckoutReturn } from '../components/Payments/useVerifyCheckoutReturn';
 import { saveOfflinePets, getOfflinePets } from '../services/offlineStorageService';
 
 export const MyPetsPage: React.FC = () => {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const [pets, setPets] = useState<Pet[]>([]);
   const [loading, setLoading] = useState(true);
   const [registerOpen, setRegisterOpen] = useState(false);
   const [editingPet, setEditingPet] = useState<Pet | null>(null);
   const [flyerPet, setFlyerPet] = useState<Pet | null>(null);
   const [boostPet, setBoostPet] = useState<Pet | null>(null);
+  const [checkoutTarget, setCheckoutTarget] = useState<PaymentCheckoutTarget | null>(null);
   const [isOffline, setIsOffline] = useState<boolean>(!navigator.onLine);
 
   const fetchPets = useCallback(async () => {
@@ -55,6 +61,11 @@ export const MyPetsPage: React.FC = () => {
       setLoading(false);
     }
   }, []);
+
+  const { checkoutBanner, setCheckoutBanner, verifyingOrder } = useVerifyCheckoutReturn({
+    refreshUser,
+    onVerifiedSuccess: fetchPets,
+  });
 
   useEffect(() => {
     if (user) {
@@ -133,6 +144,26 @@ export const MyPetsPage: React.FC = () => {
         </Alert>
       )}
 
+      {verifyingOrder && (
+        <Alert
+          severity="info"
+          icon={<CircularProgress size={18} />}
+          sx={{ mb: 3, borderRadius: 2 }}
+        >
+          Verificando tu pago y activando el servicio para tu mascota...
+        </Alert>
+      )}
+
+      {checkoutBanner && (
+        <Alert
+          severity={checkoutBanner.severity}
+          onClose={() => setCheckoutBanner(null)}
+          sx={{ mb: 3, borderRadius: 2 }}
+        >
+          {checkoutBanner.text}
+        </Alert>
+      )}
+
       {/* Info notice about Green Home Radio & Lost Radar */}
       <Paper
         elevation={0}
@@ -202,6 +233,7 @@ export const MyPetsPage: React.FC = () => {
                 onBoostClick={(p) => setBoostPet(p)}
                 onEditClick={(p) => setEditingPet(p)}
                 onFlyerClick={(p) => setFlyerPet(p)}
+                onOpenPaymentCheckout={(t) => setCheckoutTarget(t)}
               />
             </Grid>
           ))}
@@ -229,6 +261,7 @@ export const MyPetsPage: React.FC = () => {
         pet={activeFlyerPet}
         onClose={() => setFlyerPet(null)}
         onUnlocked={fetchPets}
+        onOpenPaymentCheckout={(t) => setCheckoutTarget(t)}
       />
 
       {/* 72h Emergency Red Alert Pass ($1.990 CLP) */}
@@ -237,6 +270,14 @@ export const MyPetsPage: React.FC = () => {
         onClose={() => setBoostPet(null)}
         pet={activeBoostPet}
         onBoostActivated={fetchPets}
+        onOpenPaymentCheckout={(t) => setCheckoutTarget(t)}
+      />
+
+      {/* Dual Chilean Payment Gateway Selector (Mercado Pago Chile & Flow.cl) */}
+      <PaymentGatewayDialog
+        open={Boolean(checkoutTarget)}
+        target={checkoutTarget}
+        onClose={() => setCheckoutTarget(null)}
       />
     </Container>
   );

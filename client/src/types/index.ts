@@ -188,3 +188,21 @@ export interface SubscriptionPlan {
   maxCoOwners?: number;
   maxProducts?: number;
 }
+
+export type PaymentProviderId = 'mercadopago' | 'flow';
+
+export type PaymentProductType =
+  | 'subscription'
+  | 'plate_digital'
+  | 'plate_physical'
+  | 'red_alert_72h'
+  | 'flyer';
+
+export interface PaymentProviderStatus {
+  id: PaymentProviderId;
+  name: string;
+  subtitle: string;
+  badges: string[];
+  configured: boolean;
+  mode: 'production' | 'sandbox' | 'demo';
+}
