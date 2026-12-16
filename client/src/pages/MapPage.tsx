@@ -115,14 +115,28 @@ export const MapPage: React.FC<MapPageProps> = ({
   }, [fetchData]);
 
   const handleTogglePetHomeRadio = async (pet: Pet) => {
+    const nextActive = !pet.homeRadioActive;
     setTogglingHomePetId(pet.id);
+    // Optimistically flip home radio state immediately for instant UI responsiveness
+    setMyPets((prev) =>
+      prev.map((p) => (p.id === pet.id ? { ...p, homeRadioActive: nextActive } : p))
+    );
+    if (nextActive) {
+      setFlyToCoords({ lat: pet.homeLatitude, lng: pet.homeLongitude });
+    }
+
     try {
-      await api.patch(`/pets/${pet.id}/toggle-home-radio`);
-      await fetchData();
-      if (!pet.homeRadioActive) {
-        setFlyToCoords({ lat: pet.homeLatitude, lng: pet.homeLongitude });
+      const res = await api.patch(`/pets/${pet.id}/toggle-home-radio`);
+      if (res.data?.pet) {
+        setMyPets((prev) =>
+          prev.map((p) => (p.id === pet.id ? { ...p, ...res.data.pet } : p))
+        );
       }
     } catch (err) {
+      // Roll back optimistic state on failure
+      setMyPets((prev) =>
+        prev.map((p) => (p.id === pet.id ? { ...p, homeRadioActive: pet.homeRadioActive } : p))
+      );
       console.error('Error toggling home radio from map', err);
     } finally {
       setTogglingHomePetId(null);
@@ -178,7 +192,21 @@ export const MapPage: React.FC<MapPageProps> = ({
       }
     };
 
-    const handleHomeRadioSync = () => {
+    const handleHomeRadioSync = (incomingPet?: Pet) => {
+      if (incomingPet && incomingPet.id) {
+        let matched = false;
+        setMyPets((prev) => {
+          if (!prev.some((p) => p.id === incomingPet.id)) return prev;
+          matched = true;
+          return prev.map((p) => (p.id === incomingPet.id ? { ...p, ...incomingPet } : p));
+        });
+        if (incomingPet.isLost === false) {
+          setLostPets((prev) => prev.filter((lp) => lp.petId !== incomingPet.id));
+        }
+        if (matched && !incomingPet.isLost) {
+          return;
+        }
+      }
       void fetchData();
     };
 

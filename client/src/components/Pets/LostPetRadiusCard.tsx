@@ -43,14 +43,14 @@ import {
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { Pet } from '../../types';
-import { api } from '../../services/api';
+import { api, getApiErrorMessage } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { PetPhotoFrame } from '../Common/PetPhotoFrame';
 import { PaymentCheckoutTarget } from '../Payments/PaymentGatewayDialog';
 
 interface LostPetRadiusCardProps {
   pet: Pet;
-  onStatusToggled: () => void;
+  onStatusToggled: (updatedPet?: Pet) => void;
   onBoostClick: (pet: Pet) => void;
   onEditClick?: (pet: Pet) => void;
   onFlyerClick?: (pet: Pet) => void;
@@ -70,6 +70,7 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
 
   const [loadingLost, setLoadingLost] = useState(false);
   const [loadingHomeRadio, setLoadingHomeRadio] = useState(false);
+  const [optimisticHomeRadio, setOptimisticHomeRadio] = useState<boolean | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
   const [medicalOpen, setMedicalOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -98,6 +99,11 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
     }
   }, [pet.homeAddress]);
 
+  useEffect(() => {
+    setOptimisticHomeRadio(null);
+  }, [pet.homeRadioActive, pet.isLost]);
+
+  const effectiveHomeRadioActive = optimisticHomeRadio ?? Boolean(pet.homeRadioActive);
   const platePurchased = Boolean(pet.hasPurchasedPlate) || localPlatePurchased;
   const isUnlocked = isProOrAdmin || platePurchased;
   const qrDownloaded = Boolean(pet.hasDownloadedQr) || localQrDownloaded;
@@ -147,11 +153,11 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
           res.data?.message ||
           `¡Placa QR activada para ${pet.name}! Ahora descarga tu código QR para habilitar el botón "Activar radio hogar".`,
       });
-      onStatusToggled();
-    } catch (err: any) {
+      onStatusToggled(res.data?.pet);
+    } catch (err: unknown) {
       setQrDialogFeedback({
         severity: 'error',
-        text: err?.response?.data?.error || 'No se pudo procesar la compra de la placa. Intenta nuevamente.',
+        text: getApiErrorMessage(err, 'No se pudo procesar la compra de la placa. Intenta nuevamente.'),
       });
     } finally {
       setBuyingVariant(null);
@@ -162,7 +168,7 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
     setDownloadingQr(true);
     setQrDialogFeedback(null);
     try {
-      await api.post(`/pets/${pet.id}/confirm-qr-download`);
+      const res = await api.post(`/pets/${pet.id}/confirm-qr-download`);
       setLocalQrDownloaded(true);
 
       if (mode === 'download' && pet.qrCodeUrl) {
@@ -180,11 +186,11 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
         severity: 'success',
         text: `¡QR descargado con éxito! Ya tienes habilitado el botón "Activar radio hogar" en la tarjeta de ${pet.name}.`,
       });
-      onStatusToggled();
-    } catch (err: any) {
+      onStatusToggled(res.data?.pet);
+    } catch (err: unknown) {
       setQrDialogFeedback({
         severity: 'error',
-        text: err?.response?.data?.error || 'No se pudo confirmar la descarga del QR.',
+        text: getApiErrorMessage(err, 'No se pudo confirmar la descarga del QR.'),
       });
     } finally {
       setDownloadingQr(false);
@@ -192,6 +198,8 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
   };
 
   const handleToggleHomeRadio = async () => {
+    const nextState = !effectiveHomeRadioActive;
+    setOptimisticHomeRadio(nextState);
     setLoadingHomeRadio(true);
     setCardFeedback(null);
     try {
@@ -200,15 +208,16 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
         severity: 'success',
         text:
           res.data?.message ||
-          (pet.homeRadioActive
-            ? `Radio Hogar desactivado para ${pet.name}.`
-            : `🟢 Radio Hogar verde activado para ${pet.name} en el mapa.`),
+          (nextState
+            ? `🟢 Radio Hogar verde activado para ${pet.name} en el mapa.`
+            : `Radio Hogar desactivado para ${pet.name}.`),
       });
-      onStatusToggled();
-    } catch (err: any) {
+      onStatusToggled(res.data?.pet);
+    } catch (err: unknown) {
+      setOptimisticHomeRadio(null);
       setCardFeedback({
         severity: 'error',
-        text: err?.response?.data?.error || 'No se pudo cambiar el estado del Radio Hogar.',
+        text: getApiErrorMessage(err, 'No se pudo cambiar el estado del Radio Hogar.'),
       });
     } finally {
       setLoadingHomeRadio(false);
@@ -219,12 +228,12 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
     setLoadingLost(true);
     setCardFeedback(null);
     try {
-      await api.patch(`/pets/${pet.id}/toggle-lost`);
-      onStatusToggled();
-    } catch (err: any) {
+      const res = await api.patch(`/pets/${pet.id}/toggle-lost`);
+      onStatusToggled(res.data?.pet);
+    } catch (err: unknown) {
       setCardFeedback({
         severity: 'error',
-        text: err?.response?.data?.error || 'No se pudo actualizar el estado de emergencia.',
+        text: getApiErrorMessage(err, 'No se pudo actualizar el estado de emergencia.'),
       });
     } finally {
       setLoadingLost(false);
@@ -273,17 +282,17 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
           flexDirection: 'column',
           border: pet.isLost
             ? '2px solid #DC2626'
-            : pet.homeRadioActive
+            : effectiveHomeRadioActive
             ? '2px solid #10B981'
             : '1px solid',
           borderColor: pet.isLost
             ? '#DC2626'
-            : pet.homeRadioActive
+            : effectiveHomeRadioActive
             ? '#10B981'
             : 'divider',
           boxShadow: pet.isLost
             ? '0 8px 24px rgba(220, 38, 38, 0.22)'
-            : pet.homeRadioActive
+            : effectiveHomeRadioActive
             ? '0 8px 24px rgba(16, 185, 129, 0.18)'
             : '0 2px 10px rgba(0,0,0,0.05)',
           position: 'relative',
@@ -299,7 +308,7 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
               ? pet.isRedAlertActive
                 ? '#B91C1C'
                 : 'error.main'
-              : pet.homeRadioActive
+              : effectiveHomeRadioActive
               ? '#059669'
               : 'success.main',
             color: 'white',
@@ -317,7 +326,7 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
                 ? pet.isRedAlertActive
                   ? '🔥 ALERTA ROJA 72H: EXTRAVIADA'
                   : '🚨 ALERTA ACTIVA: EXTRAVIADA'
-                : pet.homeRadioActive
+                : effectiveHomeRadioActive
                 ? '🟢 RADIO HOGAR ACTIVO (150m)'
                 : '🟢 ESTADO: SEGURO EN HOGAR'}
             </Typography>
@@ -390,7 +399,7 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
           )}
 
           {/* GREEN HOME PRESENCE RADAR STATUS BOX */}
-          {!pet.isLost && pet.homeRadioActive && (
+          {!pet.isLost && effectiveHomeRadioActive && (
             <Box
               sx={{
                 p: 1.5,
@@ -538,7 +547,7 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
           {canUseHomeRadio && (
             <Button
               fullWidth
-              variant={pet.homeRadioActive ? 'contained' : 'outlined'}
+              variant={effectiveHomeRadioActive ? 'contained' : 'outlined'}
               color="success"
               onClick={handleToggleHomeRadio}
               disabled={loadingHomeRadio}
@@ -548,11 +557,11 @@ export const LostPetRadiusCard: React.FC<LostPetRadiusCardProps> = ({
               sx={{
                 minHeight: 44,
                 fontWeight: 800,
-                borderWidth: pet.homeRadioActive ? undefined : 2,
-                '&:hover': { borderWidth: pet.homeRadioActive ? undefined : 2 },
+                borderWidth: effectiveHomeRadioActive ? undefined : 2,
+                '&:hover': { borderWidth: effectiveHomeRadioActive ? undefined : 2 },
               }}
             >
-              {pet.homeRadioActive ? '🟢 Radio Hogar Activo (Apagar)' : 'Activar radio hogar'}
+              {effectiveHomeRadioActive ? '🟢 Radio Hogar Activo (Apagar)' : 'Activar radio hogar'}
             </Button>
           )}
 

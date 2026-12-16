@@ -18,11 +18,13 @@ import subscriptionRoutes from './routes/subscriptionRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
 
 import { authMiddleware } from './middleware/auth.js';
+import { gzipCompressionMiddleware } from './middleware/compression.js';
 import { initSocketService } from './services/socketService.js';
 import { handleStripeWebhook } from './controllers/stripeController.js';
 import { checkDatabaseHealth, prisma } from './services/prisma.js';
 import { ensureSeedData } from './services/seed.js';
 import { initWebPush } from './services/pushService.js';
+import { getStorageConfigStatus } from './services/storageService.js';
 
 const app = express();
 const server = http.createServer(app);
@@ -41,12 +43,36 @@ initSocketService(io);
 
 // Middleware
 app.use(cors({ origin: '*' }));
+app.use(gzipCompressionMiddleware());
+
+// Lightweight latency observability header for profiling saves/queries
+app.use((req, res, next) => {
+  const startedAt = process.hrtime.bigint();
+  const originalWriteHead = res.writeHead.bind(res);
+  res.writeHead = ((...args: Parameters<typeof res.writeHead>) => {
+    if (!res.headersSent) {
+      const elapsedMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
+      res.setHeader('X-Response-Time', `${elapsedMs.toFixed(1)}ms`);
+    }
+    return originalWriteHead(...args);
+  }) as typeof res.writeHead;
+  next();
+});
 
 // Raw body parser specifically for Stripe Webhook before express.json and authMiddleware
 app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), handleStripeWebhook);
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
+
+// Ultra-lightweight wakeup endpoint (zero DB queries) for fast Render cold-start warmup
+app.get('/api/ping', (req, res) => {
+  res.json({
+    status: 'PONG',
+    timestamp: new Date().toISOString(),
+  });
+});
+
 app.use(authMiddleware);
 
 // API Routes
@@ -63,10 +89,12 @@ app.use('/api/notifications', notificationRoutes);
 
 app.get('/api/health', async (req, res) => {
   const dbHealthy = await checkDatabaseHealth();
+  const storageStatus = getStorageConfigStatus();
   res.status(dbHealthy ? 200 : 503).json({
     status: dbHealthy ? 'ONLINE' : 'DEGRADED',
     service: 'UbicaDog Backend Radar & Directory Engine',
     database: dbHealthy ? 'POSTGRESQL_CONNECTED' : 'POSTGRESQL_DISCONNECTED',
+    mediaStorage: storageStatus.mode,
     timestamp: new Date().toISOString(),
   });
 });
@@ -79,9 +107,8 @@ async function bootstrapDatabase() {
 
   try {
     await prisma.$connect();
-    await ensureSeedData();
-    await initWebPush();
-    console.log('🗄️  [Database] PostgreSQL conectado y esquema sincronizado vía Prisma.');
+    await Promise.all([ensureSeedData(), initWebPush()]);
+    console.log('🗄️  [Database] PostgreSQL conectado y servicios base inicializados.');
   } catch (err) {
     console.error('❌ [Database] No se pudo conectar a PostgreSQL:', err);
     console.error('💡 Sugerencia local: ejecuta "docker compose up -d" en la raíz del proyecto.');
@@ -89,11 +116,11 @@ async function bootstrapDatabase() {
 }
 
 server.listen(PORT, () => {
+  const storageStatus = getStorageConfigStatus();
   console.log(`===============================================`);
   console.log(`🐾 UbicaDog Server running on port ${PORT}`);
   console.log(`🛰️  Real-time Radar Socket.io active`);
-  console.log(`🏥 Veterinary directory & OSM GPS search active`);
-  console.log(`🛍️  Pet Store B2B plans active ($5.000 / $10.000)`);
+  console.log(`🖼️  Media Storage mode: ${storageStatus.mode}`);
   console.log(`💳 Payment Gateways active (Mercado Pago Chile & Flow.cl)`);
   console.log(`🛡️  Admin portal endpoints mounted at /api/admin`);
   console.log(`===============================================`);

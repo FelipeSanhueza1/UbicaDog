@@ -28,7 +28,7 @@ import {
   Security as SecurityIcon,
   AddPhotoAlternate as PhotoIcon,
 } from '@mui/icons-material';
-import { api } from '../../services/api';
+import { api, getApiErrorMessage } from '../../services/api';
 import { Species, CollarStatus, AnimalCondition, Sighting } from '../../types';
 import { compressImage } from '../../utils/imageCompressor';
 import { getUserCoordinates, reverseGeocode } from '../../services/geoService';
@@ -96,9 +96,14 @@ export const QuickSightingDialog: React.FC<QuickSightingDialogProps> = ({
     setError(null);
 
     try {
-      const compressed = await compressImage(file, { maxWidth: 1200, quality: 0.82 });
+      const compressed = await compressImage(file, {
+        maxWidth: 960,
+        maxHeight: 960,
+        quality: 0.78,
+        maxBytes: 180 * 1024,
+      });
       setPhotoUrl(compressed);
-    } catch (err: any) {
+    } catch {
       setError('Error al procesar y comprimir la imagen de la mascota.');
     } finally {
       setImageProcessing(false);
@@ -133,15 +138,21 @@ export const QuickSightingDialog: React.FC<QuickSightingDialogProps> = ({
 
       onSightingCreated(res.data.sighting);
       onClose();
-    } catch (err: any) {
-      setError(err.response?.data?.error || 'Error al publicar avistamiento.');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Error al publicar avistamiento.'));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
+    <Dialog
+      open={open}
+      onClose={loading ? undefined : onClose}
+      maxWidth="sm"
+      fullWidth
+      PaperProps={{ sx: { borderRadius: 3 } }}
+    >
       <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', pb: 1 }}>
         <Box>
           <Typography variant="h6" fontWeight="800">
@@ -151,7 +162,7 @@ export const QuickSightingDialog: React.FC<QuickSightingDialogProps> = ({
             Rápido y sencillo: difunde al instante en el mapa y alerta a la comunidad vecina.
           </Typography>
         </Box>
-        <IconButton onClick={onClose} size="small">
+        <IconButton onClick={onClose} disabled={loading} size="small" sx={{ minWidth: 44, minHeight: 44 }}>
           <CloseIcon />
         </IconButton>
       </DialogTitle>

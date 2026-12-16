@@ -1,7 +1,8 @@
 /**
  * Client-side image compression utility using HTMLCanvasElement.
- * Resizes large camera photos (5MB - 15MB) to ~200KB - 350KB before uploading,
- * maintaining high visual quality and aspect ratio.
+ * Resizes large camera photos (5MB - 15MB) and iteratively caps payload size
+ * (~120KB - 180KB for pets/sightings, ~75KB for avatars) so uploads remain fast
+ * even on mobile 4G networks and free cloud tiers.
  */
 
 export interface CompressionOptions {
@@ -9,6 +10,24 @@ export interface CompressionOptions {
   maxHeight?: number;
   quality?: number;
   mimeType?: string;
+  maxBytes?: number;
+}
+
+const DEFAULT_MAX_WIDTH = 960;
+const DEFAULT_MAX_HEIGHT = 960;
+const DEFAULT_QUALITY = 0.78;
+const DEFAULT_MAX_BYTES = 180 * 1024; // ~180 KB decoded binary (~240 KB Base64)
+const MIN_QUALITY = 0.48;
+
+/**
+ * Estimates the decoded binary byte size of a Base64 Data URL.
+ */
+export function estimateDataUrlBytes(dataUrl: string): number {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return dataUrl.length;
+  const base64 = dataUrl.slice(commaIdx + 1);
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((base64.length * 3) / 4) - padding);
 }
 
 export async function compressImage(
@@ -16,10 +35,11 @@ export async function compressImage(
   options: CompressionOptions = {}
 ): Promise<string> {
   const {
-    maxWidth = 1200,
-    maxHeight = 1200,
-    quality = 0.82,
+    maxWidth = DEFAULT_MAX_WIDTH,
+    maxHeight = DEFAULT_MAX_HEIGHT,
+    quality = DEFAULT_QUALITY,
     mimeType = 'image/jpeg',
+    maxBytes = DEFAULT_MAX_BYTES,
   } = options;
 
   return new Promise((resolve, reject) => {
@@ -51,9 +71,21 @@ export async function compressImage(
         return;
       }
 
-      // Draw and compress
       ctx.drawImage(img, 0, 0, width, height);
-      const compressedDataUrl = canvas.toDataURL(mimeType, quality);
+
+      // Iteratively adjust JPEG/WebP quality if photo detail pushes bytes above target cap
+      let currentQuality = quality;
+      let compressedDataUrl = canvas.toDataURL(mimeType, currentQuality);
+
+      while (
+        maxBytes > 0 &&
+        currentQuality > MIN_QUALITY &&
+        estimateDataUrlBytes(compressedDataUrl) > maxBytes
+      ) {
+        currentQuality = Math.max(MIN_QUALITY, Number((currentQuality - 0.1).toFixed(2)));
+        compressedDataUrl = canvas.toDataURL(mimeType, currentQuality);
+      }
+
       resolve(compressedDataUrl);
     };
 

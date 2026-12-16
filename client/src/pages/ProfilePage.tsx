@@ -37,6 +37,7 @@ import {
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { getApiErrorMessage } from '../services/api';
 import { compressImage } from '../utils/imageCompressor';
 import { getUserCoordinates, reverseGeocode } from '../services/geoService';
 import { AddressAutocompleteField } from '../components/Common/AddressAutocompleteField';
@@ -123,9 +124,10 @@ export const ProfilePage: React.FC = () => {
     setErrorMessage(null);
     try {
       const compressedDataUrl = await compressImage(file, {
-        maxWidth: 400,
-        maxHeight: 400,
-        quality: 0.85,
+        maxWidth: 360,
+        maxHeight: 360,
+        quality: 0.8,
+        maxBytes: 75 * 1024,
       });
       setAvatarUrl(compressedDataUrl);
     } catch (err: any) {
@@ -179,11 +181,12 @@ export const ProfilePage: React.FC = () => {
 
     setLoading(true);
     try {
+      const avatarChanged = avatarUrl !== (user?.avatarUrl || '');
       await updateProfile({
         name: name.trim(),
         email: email.trim(),
         phone: phone.trim(),
-        avatarUrl,
+        ...(avatarChanged ? { avatarUrl } : {}),
         homeAddress: homeAddress.trim(),
         homeLatitude,
         homeLongitude,
@@ -194,9 +197,8 @@ export const ProfilePage: React.FC = () => {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-    } catch (err: any) {
-      const msg = err.response?.data?.error || 'Error al guardar los cambios en tu perfil.';
-      setErrorMessage(msg);
+    } catch (err: unknown) {
+      setErrorMessage(getApiErrorMessage(err, 'Error al guardar los cambios en tu perfil.'));
     } finally {
       setLoading(false);
     }

@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import Stripe from 'stripe';
-import { AuthenticatedRequest } from '../middleware/auth.js';
+import { AuthenticatedRequest, invalidateAuthUserCache } from '../middleware/auth.js';
 import { prisma } from '../services/prisma.js';
 import { resolveSafeReturnUrl } from '../services/paymentService.js';
 import { SubscriptionTier } from '../types/index.js';
@@ -107,7 +107,10 @@ export async function handleStripeWebhook(req: Request, res: Response) {
           tier &&
           ['pro_owner', 'pro_annual', 'family_pack', 'store_basic', 'store_premium'].includes(tier)
         ) {
-          const user = await prisma.user.findUnique({ where: { id: userId } });
+          const user = await prisma.user.findUnique({
+            where: { id: userId },
+            select: { id: true, email: true },
+          });
           if (user) {
             const subRecordId = `sub_${session.id}`;
             const durationDays = tier === 'pro_annual' ? 365 : 30;
@@ -147,6 +150,7 @@ export async function handleStripeWebhook(req: Request, res: Response) {
               }),
             ]);
 
+            invalidateAuthUserCache(user.id);
             console.log(`✅ Suscripción activada vía Stripe para usuario ${user.email} -> ${tier}`);
           }
         }
@@ -157,9 +161,13 @@ export async function handleStripeWebhook(req: Request, res: Response) {
         const subscription = event.data.object as Stripe.Subscription;
         const subRecord = await prisma.subscription.findFirst({
           where: { stripeSubscriptionId: subscription.id },
+          select: { id: true, userId: true },
         });
         if (subRecord) {
-          const user = await prisma.user.findUnique({ where: { id: subRecord.userId } });
+          const user = await prisma.user.findUnique({
+            where: { id: subRecord.userId },
+            select: { id: true, email: true },
+          });
           await prisma.$transaction([
             prisma.subscription.update({
               where: { id: subRecord.id },
@@ -174,6 +182,9 @@ export async function handleStripeWebhook(req: Request, res: Response) {
                 ]
               : []),
           ]);
+          if (user) {
+            invalidateAuthUserCache(user.id);
+          }
           console.log(`ℹ️ Suscripción cancelada vía Stripe para ${user?.email || subRecord.userId}, revertido a Free`);
         }
         break;

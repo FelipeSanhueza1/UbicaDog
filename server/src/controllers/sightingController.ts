@@ -6,10 +6,14 @@ import { AuthenticatedRequest } from '../middleware/auth.js';
 import { Species, CollarStatus, AnimalCondition } from '../types/index.js';
 import { broadcastRadarWave } from '../services/socketService.js';
 import { sendPushByProximity } from '../services/pushService.js';
+import { resolveAndStoreImage, ImageValidationError } from '../services/storageService.js';
+
+const DEFAULT_SIGHTINGS_LIMIT = 200;
+const MAX_SIGHTINGS_LIMIT = 250;
 
 export async function getAllSightings(req: Request, res: Response) {
   try {
-    const { species, collarStatus, status } = req.query;
+    const { species, collarStatus, status, limit } = req.query;
 
     const whereClause: {
       status: 'active' | 'resolved' | 'hidden';
@@ -34,9 +38,16 @@ export async function getAllSightings(req: Request, res: Response) {
       whereClause.collarStatus = String(collarStatus) as CollarStatus;
     }
 
+    const parsedLimit = Number(limit);
+    const take =
+      Number.isFinite(parsedLimit) && parsedLimit > 0
+        ? Math.min(Math.floor(parsedLimit), MAX_SIGHTINGS_LIMIT)
+        : DEFAULT_SIGHTINGS_LIMIT;
+
     const rows = await prisma.sighting.findMany({
       where: whereClause,
       orderBy: { seenAt: 'desc' },
+      take,
     });
 
     return res.json({ sightings: rows.map(mapSighting) });
@@ -73,16 +84,26 @@ export async function createSighting(req: AuthenticatedRequest, res: Response) {
       return res.status(400).json({ code: 'INVALID_COORDINATES', error: 'Coordenadas geográficas fuera de rango válido.' });
     }
 
+    const sightingId = `sight_${Date.now()}`;
+    const storedImage = photoUrl
+      ? await resolveAndStoreImage(String(photoUrl), {
+          folder: 'sightings',
+          entityId: sightingId,
+        })
+      : { url: '', storedInCloud: false };
+
     const createdRow = await prisma.sighting.create({
       data: {
-        id: `sight_${Date.now()}`,
+        id: sightingId,
         reporterId: req.user?.id ?? null,
         reporterName: reporterName || req.user?.name || 'Comunidad UbicaDog',
         species: species as Species,
         breed: breed || 'Mestizo no identificado',
         collarStatus: (collarStatus as CollarStatus) || 'unknown',
         condition: (condition as AnimalCondition) || 'wandering',
-        photoUrl: photoUrl || 'https://images.unsplash.com/photo-1543466835-00a7907e9de1?auto=format&fit=crop&w=600&q=80',
+        photoUrl:
+          storedImage.url ||
+          'https://images.unsplash.com/photo-1543466835-00a7907e9de1?auto=format&fit=crop&w=600&q=80',
         latitude: latNum,
         longitude: lngNum,
         address: address || 'Ubicación en mapa',
@@ -120,13 +141,18 @@ export async function createSighting(req: AuthenticatedRequest, res: Response) {
         type: 'sighting',
       },
       req.user?.id ? [req.user.id] : []
-    );
+    ).catch((err) => {
+      console.warn('⚠️ [Sightings] Error enviando push por proximidad:', err);
+    });
 
     return res.status(201).json({
       message: 'Avistamiento reportado con éxito y difundido en la red.',
       sighting: newSighting,
     });
   } catch (error) {
+    if (error instanceof ImageValidationError) {
+      return res.status(error.statusCode).json({ code: error.code, error: error.message });
+    }
     console.error('createSighting error:', error);
     return res.status(500).json({ code: 'INTERNAL_ERROR', error: 'Error al reportar avistamiento.' });
   }
@@ -141,7 +167,10 @@ export async function updateSightingStatus(req: AuthenticatedRequest, res: Respo
       return res.status(400).json({ code: 'INVALID_STATUS', error: 'Estado de avistamiento no válido.' });
     }
 
-    const sightingRow = await prisma.sighting.findUnique({ where: { id } });
+    const sightingRow = await prisma.sighting.findUnique({
+      where: { id },
+      select: { id: true, reporterId: true },
+    });
     if (!sightingRow) {
       return res.status(404).json({ code: 'NOT_FOUND', error: 'Avistamiento no encontrado.' });
     }

@@ -22,7 +22,7 @@ import {
   LockOpen as UnlockIcon,
 } from '@mui/icons-material';
 import { Pet } from '../../types';
-import { api } from '../../services/api';
+import { api, getApiErrorMessage } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { PaymentCheckoutTarget } from '../Payments/PaymentGatewayDialog';
 
@@ -30,7 +30,7 @@ interface PetFlyerDialogProps {
   open: boolean;
   pet: Pet | null;
   onClose: () => void;
-  onUnlocked: () => void;
+  onUnlocked: (updatedPet?: Pet) => void;
   onOpenPaymentCheckout?: (target: PaymentCheckoutTarget) => void;
 }
 
@@ -83,11 +83,11 @@ export const PetFlyerDialog: React.FC<PetFlyerDialogProps> = ({
     try {
       const res = await api.post(`/pets/${pet.id}/unlock-flyer`);
       setStatusMsg({ severity: 'success', text: res.data?.message || '¡Afiche desbloqueado!' });
-      onUnlocked();
-    } catch (err: any) {
+      onUnlocked(res.data?.pet);
+    } catch (err: unknown) {
       setStatusMsg({
         severity: 'error',
-        text: err.response?.data?.error || 'No se pudo habilitar el afiche.',
+        text: getApiErrorMessage(err, 'No se pudo habilitar el afiche.'),
       });
     } finally {
       setUnlocking(false);

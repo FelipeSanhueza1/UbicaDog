@@ -89,9 +89,13 @@ export const DEFAULT_STORES: PetStore[] = [
  * Safe and idempotent to call on every server boot.
  */
 export async function ensureSeedData(): Promise<void> {
-  const existingAdmin = await prisma.user.findFirst({
-    where: { role: 'admin' },
-  });
+  const [existingAdmin, storeCount] = await Promise.all([
+    prisma.user.findFirst({
+      where: { role: 'admin' },
+      select: { id: true },
+    }),
+    prisma.petStore.count(),
+  ]);
 
   if (!existingAdmin) {
     const adminEmail = (process.env.ADMIN_EMAIL || 'admin@ubicadog.com').toLowerCase();
@@ -115,7 +119,6 @@ export async function ensureSeedData(): Promise<void> {
     console.log(`✅ [Seed] Super Administrador verificado (${adminEmail})`);
   }
 
-  const storeCount = await prisma.petStore.count();
   if (storeCount === 0) {
     for (const s of DEFAULT_STORES) {
       await prisma.petStore.upsert({

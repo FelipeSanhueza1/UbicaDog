@@ -2,7 +2,7 @@ import { Response } from 'express';
 import { prisma } from '../services/prisma.js';
 import { mapUser, sanitizeUser, mapSighting } from '../services/dbMappers.js';
 import { isValidCoordinates } from '../services/geoService.js';
-import { AuthenticatedRequest } from '../middleware/auth.js';
+import { AuthenticatedRequest, invalidateAuthUserCache } from '../middleware/auth.js';
 import { broadcastRadarWave } from '../services/socketService.js';
 import { Role } from '../types/index.js';
 
@@ -57,7 +57,10 @@ export async function updateUserRole(req: AuthenticatedRequest, res: Response) {
       return res.status(400).json({ code: 'INVALID_ROLE', error: 'Rol de usuario no válido.' });
     }
 
-    const existing = await prisma.user.findUnique({ where: { id: userId } });
+    const existing = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true },
+    });
     if (!existing) {
       return res.status(404).json({ code: 'NOT_FOUND', error: 'Usuario no encontrado.' });
     }
@@ -66,6 +69,8 @@ export async function updateUserRole(req: AuthenticatedRequest, res: Response) {
       where: { id: userId },
       data: { role: role as Role },
     });
+
+    invalidateAuthUserCache(userId);
 
     return res.json({
       message: 'Rol de usuario actualizado.',
@@ -92,7 +97,10 @@ export async function getAllSightingsAdmin(req: AuthenticatedRequest, res: Respo
 export async function deleteSightingAdmin(req: AuthenticatedRequest, res: Response) {
   try {
     const id = String(req.params.id);
-    const existing = await prisma.sighting.findUnique({ where: { id } });
+    const existing = await prisma.sighting.findUnique({
+      where: { id },
+      select: { id: true },
+    });
     if (!existing) {
       return res.status(404).json({ code: 'NOT_FOUND', error: 'Avistamiento no encontrado.' });
     }

@@ -26,7 +26,7 @@ import {
   Collections as GalleryIcon,
   Group as FamilyIcon,
 } from '@mui/icons-material';
-import { api } from '../../services/api';
+import { api, getApiErrorMessage } from '../../services/api';
 import { Pet, Species, PetSize } from '../../types';
 import { getUserCoordinates, reverseGeocode } from '../../services/geoService';
 import { AddressAutocompleteField } from '../Common/AddressAutocompleteField';
@@ -38,7 +38,7 @@ interface EditPetDialogProps {
   open: boolean;
   pet: Pet | null;
   onClose: () => void;
-  onPetUpdated: () => void;
+  onPetUpdated: (updatedPet?: Pet) => void;
 }
 
 export const EditPetDialog: React.FC<EditPetDialogProps> = ({
@@ -124,7 +124,12 @@ export const EditPetDialog: React.FC<EditPetDialogProps> = ({
     setCompressing(true);
     setError(null);
     try {
-      const compressed = await compressImage(file, { maxWidth: 1200, quality: 0.84 });
+      const compressed = await compressImage(file, {
+        maxWidth: 960,
+        maxHeight: 960,
+        quality: 0.78,
+        maxBytes: 180 * 1024,
+      });
       setPhotoUrl(compressed);
     } catch {
       setError('Error al procesar la fotografía seleccionada.');
@@ -153,7 +158,10 @@ export const EditPetDialog: React.FC<EditPetDialogProps> = ({
             .filter(Boolean)
         : undefined;
 
-      await api.put(`/pets/${pet.id}`, {
+      // Avoid re-uploading an unchanged Base64 photo blob on text/address edits
+      const photoChanged = photoUrl !== (pet.photoUrl || '');
+
+      const res = await api.put(`/pets/${pet.id}`, {
         name: name.trim(),
         species,
         breed,
@@ -162,7 +170,7 @@ export const EditPetDialog: React.FC<EditPetDialogProps> = ({
         color,
         microchipNumber,
         collarDetails,
-        photoUrl,
+        ...(photoChanged ? { photoUrl } : {}),
         homeLatitude,
         homeLongitude,
         homeAddress,
@@ -179,11 +187,11 @@ export const EditPetDialog: React.FC<EditPetDialogProps> = ({
         ...(parsedCoOwners !== undefined ? { coOwnerEmails: parsedCoOwners } : {}),
       });
 
-      onPetUpdated();
+      onPetUpdated(res.data?.pet);
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       // Preserve form state on error per AGENTS.md invariant
-      setError(err.response?.data?.error || 'Error al guardar los cambios de la mascota.');
+      setError(getApiErrorMessage(err, 'Error al guardar los cambios de la mascota.'));
     } finally {
       setSaving(false);
     }

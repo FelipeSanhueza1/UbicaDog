@@ -4,9 +4,10 @@ import jwt from 'jsonwebtoken';
 import { prisma } from '../services/prisma.js';
 import { mapUser, sanitizeUser } from '../services/dbMappers.js';
 import { isValidCoordinates } from '../services/geoService.js';
-import { AuthenticatedRequest } from '../middleware/auth.js';
+import { AuthenticatedRequest, primeAuthUserCache } from '../middleware/auth.js';
 import { User } from '../types/index.js';
 import { sendWelcomeEmail } from '../services/emailService.js';
+import { resolveAndStoreImage, ImageValidationError } from '../services/storageService.js';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'ubicadog_super_secret_jwt_key_2025_secure';
 
@@ -32,15 +33,18 @@ export async function register(req: Request, res: Response) {
     }
 
     const normalizedEmail = String(email).trim().toLowerCase();
-    const existingUser = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-    });
+    const [existingUser, passwordHash] = await Promise.all([
+      prisma.user.findUnique({
+        where: { email: normalizedEmail },
+        select: { id: true },
+      }),
+      bcrypt.hash(String(password), 10),
+    ]);
 
     if (existingUser) {
       return res.status(409).json({ code: 'EMAIL_EXISTS', error: 'Ya existe una cuenta registrada con este correo electrónico.' });
     }
 
-    const passwordHash = await bcrypt.hash(String(password), 10);
     const createdRow = await prisma.user.create({
       data: {
         id: `usr_${Date.now()}`,
@@ -55,6 +59,7 @@ export async function register(req: Request, res: Response) {
     });
 
     const newUser = mapUser(createdRow);
+    primeAuthUserCache(newUser);
 
     // Send welcome & confirmation email asynchronously (does not block response)
     sendWelcomeEmail(newUser.email, newUser.name).catch((err) => {
@@ -96,6 +101,7 @@ export async function login(req: Request, res: Response) {
     }
 
     const user = mapUser(userRow);
+    primeAuthUserCache(user);
     const token = generateToken(user);
 
     return res.json({
@@ -135,6 +141,7 @@ export async function employeeLogin(req: Request, res: Response) {
     }
 
     const user = mapUser(userRow);
+    primeAuthUserCache(user);
     const token = generateToken(user);
 
     return res.json({
@@ -184,6 +191,7 @@ export async function googleLogin(req: Request, res: Response) {
     }
 
     const user = mapUser(userRow);
+    primeAuthUserCache(user);
     const token = generateToken(user);
 
     return res.json({
@@ -199,6 +207,12 @@ export async function googleLogin(req: Request, res: Response) {
 
 export function getProfile(req: AuthenticatedRequest, res: Response) {
   if (!req.user) {
+    if (req.authDbError) {
+      return res.status(503).json({
+        code: 'DATABASE_UNAVAILABLE',
+        error: 'El servidor está reconectando con la base de datos. Intenta nuevamente en unos segundos.',
+      });
+    }
     return res.status(401).json({ code: 'UNAUTHORIZED', error: 'No autenticado.' });
   }
   return res.json({ user: sanitizeUser(req.user) });
@@ -222,9 +236,52 @@ export async function updateProfile(req: AuthenticatedRequest, res: Response) {
       newPassword,
     } = req.body;
 
-    const currentRow = await prisma.user.findUnique({
-      where: { id: req.user.id },
-    });
+    // Validate pure input rules before hitting PostgreSQL
+    const requestedEmail = email ? String(email).trim().toLowerCase() : null;
+    if (requestedEmail) {
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(requestedEmail)) {
+        return res.status(400).json({ code: 'INVALID_EMAIL', error: 'El formato de correo electrónico no es válido.' });
+      }
+    }
+
+    if (newPassword) {
+      if (!currentPassword) {
+        return res.status(400).json({ code: 'MISSING_FIELDS', error: 'Debes ingresar tu contraseña actual para cambiarla.' });
+      }
+      if (String(newPassword).length < 6) {
+        return res.status(400).json({ code: 'WEAK_PASSWORD', error: 'La nueva contraseña debe tener al menos 6 caracteres.' });
+      }
+    }
+
+    const emailChanged = Boolean(requestedEmail && requestedEmail !== req.user.email.toLowerCase());
+    const hasNewAvatarData = typeof avatarUrl === 'string' && avatarUrl.trim().startsWith('data:');
+
+    // Run independent DB lookups and optional cloud avatar upload concurrently
+    const [currentRow, duplicateEmailRow, storedAvatar] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: req.user.id },
+        select: {
+          id: true,
+          email: true,
+          password: true,
+          homeLatitude: true,
+          homeLongitude: true,
+        },
+      }),
+      emailChanged && requestedEmail
+        ? prisma.user.findFirst({
+            where: {
+              email: requestedEmail,
+              id: { not: req.user.id },
+            },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+      hasNewAvatarData
+        ? resolveAndStoreImage(avatarUrl, { folder: 'avatars', entityId: req.user.id })
+        : Promise.resolve(null),
+    ]);
 
     if (!currentRow) {
       return res.status(404).json({ code: 'NOT_FOUND', error: 'Usuario no encontrado en la base de datos.' });
@@ -241,38 +298,20 @@ export async function updateProfile(req: AuthenticatedRequest, res: Response) {
       homeLongitude?: number | null;
     } = {};
 
-    // Handle email change if requested
-    if (email && String(email).trim().toLowerCase() !== currentRow.email.toLowerCase()) {
-      const normalizedEmail = String(email).trim().toLowerCase();
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!emailRegex.test(normalizedEmail)) {
-        return res.status(400).json({ code: 'INVALID_EMAIL', error: 'El formato de correo electrónico no es válido.' });
-      }
-      const existingUser = await prisma.user.findFirst({
-        where: {
-          email: normalizedEmail,
-          id: { not: currentRow.id },
-        },
-      });
-      if (existingUser) {
+    if (emailChanged && requestedEmail) {
+      if (duplicateEmailRow) {
         return res.status(409).json({ code: 'EMAIL_EXISTS', error: 'Ese correo electrónico ya está registrado por otra cuenta.' });
       }
-      updateData.email = normalizedEmail;
+      updateData.email = requestedEmail;
     }
 
     // Handle password change if requested
     if (newPassword) {
-      if (!currentPassword) {
-        return res.status(400).json({ code: 'MISSING_FIELDS', error: 'Debes ingresar tu contraseña actual para cambiarla.' });
-      }
       if (currentRow.password) {
         const isMatch = await bcrypt.compare(String(currentPassword), currentRow.password);
         if (!isMatch) {
           return res.status(400).json({ code: 'INVALID_PASSWORD', error: 'La contraseña actual ingresada es incorrecta.' });
         }
-      }
-      if (String(newPassword).length < 6) {
-        return res.status(400).json({ code: 'WEAK_PASSWORD', error: 'La nueva contraseña debe tener al menos 6 caracteres.' });
       }
       updateData.password = await bcrypt.hash(String(newPassword), 10);
     }
@@ -289,7 +328,11 @@ export async function updateProfile(req: AuthenticatedRequest, res: Response) {
 
     if (name) updateData.name = String(name).trim();
     if (phone !== undefined) updateData.phone = phone ? String(phone).trim() : null;
-    if (avatarUrl) updateData.avatarUrl = String(avatarUrl);
+    if (storedAvatar?.url) {
+      updateData.avatarUrl = storedAvatar.url;
+    } else if (avatarUrl && typeof avatarUrl === 'string' && avatarUrl.trim()) {
+      updateData.avatarUrl = avatarUrl.trim();
+    }
     if (homeAddress !== undefined) updateData.homeAddress = homeAddress ? String(homeAddress) : null;
 
     const updatedRow = await prisma.user.update({
@@ -298,6 +341,7 @@ export async function updateProfile(req: AuthenticatedRequest, res: Response) {
     });
 
     const user = mapUser(updatedRow);
+    primeAuthUserCache(user);
     const token = generateToken(user);
 
     return res.json({
@@ -306,6 +350,9 @@ export async function updateProfile(req: AuthenticatedRequest, res: Response) {
       token,
     });
   } catch (error) {
+    if (error instanceof ImageValidationError) {
+      return res.status(error.statusCode).json({ code: error.code, error: error.message });
+    }
     console.error('Update profile error:', error);
     return res.status(500).json({ code: 'INTERNAL_ERROR', error: 'Error al actualizar el perfil de usuario.' });
   }

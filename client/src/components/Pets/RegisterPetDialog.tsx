@@ -23,8 +23,8 @@ import {
   Collections as GalleryIcon,
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../../services/api';
-import { Species, PetSize } from '../../types';
+import { api, getApiErrorMessage } from '../../services/api';
+import { Pet, Species, PetSize } from '../../types';
 import { getUserCoordinates, reverseGeocode } from '../../services/geoService';
 import { AddressAutocompleteField } from '../Common/AddressAutocompleteField';
 import { compressImage } from '../../utils/imageCompressor';
@@ -32,7 +32,7 @@ import { compressImage } from '../../utils/imageCompressor';
 interface RegisterPetDialogProps {
   open: boolean;
   onClose: () => void;
-  onPetRegistered: () => void;
+  onPetRegistered: (createdPet?: Pet) => void;
 }
 
 export const RegisterPetDialog: React.FC<RegisterPetDialogProps> = ({
@@ -88,9 +88,14 @@ export const RegisterPetDialog: React.FC<RegisterPetDialogProps> = ({
     setImageCompressing(true);
     setError(null);
     try {
-      const compressed = await compressImage(file, { maxWidth: 1200, quality: 0.82 });
+      const compressed = await compressImage(file, {
+        maxWidth: 960,
+        maxHeight: 960,
+        quality: 0.78,
+        maxBytes: 180 * 1024,
+      });
       setPhotoUrl(compressed);
-    } catch (err: any) {
+    } catch {
       setError('Error al comprimir la foto seleccionada.');
     } finally {
       setImageCompressing(false);
@@ -109,7 +114,7 @@ export const RegisterPetDialog: React.FC<RegisterPetDialogProps> = ({
     setUpgradeRequired(false);
 
     try {
-      await api.post('/pets/register', {
+      const res = await api.post('/pets/register', {
         name,
         species,
         breed,
@@ -128,14 +133,14 @@ export const RegisterPetDialog: React.FC<RegisterPetDialogProps> = ({
         allergies,
       });
 
-      onPetRegistered();
+      onPetRegistered(res.data?.pet);
       onClose();
     } catch (err: any) {
       if (err.response?.data?.code === 'SUBSCRIPTION_LIMIT_REACHED') {
         setUpgradeRequired(true);
         setError(err.response.data.error);
       } else {
-        setError(err.response?.data?.error || 'Error al registrar la mascota.');
+        setError(getApiErrorMessage(err, 'Error al registrar la mascota.'));
       }
     } finally {
       setLoading(false);
@@ -143,7 +148,13 @@ export const RegisterPetDialog: React.FC<RegisterPetDialogProps> = ({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
+    <Dialog
+      open={open}
+      onClose={loading ? undefined : onClose}
+      maxWidth="md"
+      fullWidth
+      PaperProps={{ sx: { borderRadius: 3 } }}
+    >
       <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <Box display="flex" alignItems="center" gap={1}>
           <PetIcon color="primary" />
@@ -151,7 +162,7 @@ export const RegisterPetDialog: React.FC<RegisterPetDialogProps> = ({
             Registrar Mascota en el Hogar
           </Typography>
         </Box>
-        <IconButton onClick={onClose} size="small">
+        <IconButton onClick={onClose} disabled={loading} size="small" sx={{ minWidth: 44, minHeight: 44 }}>
           <CloseIcon />
         </IconButton>
       </DialogTitle>
