@@ -9,7 +9,11 @@ import {
   InputAdornment,
 } from '@mui/material';
 import { Home as HomeIcon, LocationOn as PinIcon } from '@mui/icons-material';
-import { searchPlaces, GeocodedPlace } from '../../services/geoService';
+import {
+  searchPlaces,
+  resolveSelectedPlace,
+  GeocodedPlace,
+} from '../../services/geoService';
 
 interface AddressAutocompleteFieldProps {
   label: string;
@@ -22,8 +26,8 @@ interface AddressAutocompleteFieldProps {
 }
 
 /**
- * Reusable address autocomplete input powered by hybrid Photon + Nominatim search
- * biased towards the user's current coordinates.
+ * Reusable address autocomplete input powered by Google Places (when VITE_GOOGLE_MAPS_API_KEY is set)
+ * with automatic fallback to hybrid Photon + Nominatim search biased towards user coordinates.
  */
 export const AddressAutocompleteField: React.FC<AddressAutocompleteFieldProps> = ({
   label,
@@ -49,7 +53,7 @@ export const AddressAutocompleteField: React.FC<AddressAutocompleteFieldProps> =
       const places = await searchPlaces(trimmed, nearCoords);
       setOptions(places);
       setLoading(false);
-    }, 380);
+    }, 340);
 
     return () => clearTimeout(timer);
   }, [value, nearCoords?.lat, nearCoords?.lng]);
@@ -65,10 +69,16 @@ export const AddressAutocompleteField: React.FC<AddressAutocompleteFieldProps> =
           onAddressChange(newInputValue);
         }
       }}
-      onChange={(_, selectedValue) => {
+      onChange={async (_, selectedValue) => {
         if (selectedValue && typeof selectedValue !== 'string') {
-          onAddressChange(selectedValue.displayName);
-          onPlaceSelected(selectedValue);
+          setLoading(true);
+          try {
+            const resolved = await resolveSelectedPlace(selectedValue);
+            onAddressChange(resolved.displayName);
+            onPlaceSelected(resolved);
+          } finally {
+            setLoading(false);
+          }
         }
       }}
       getOptionLabel={(option) =>
@@ -79,7 +89,7 @@ export const AddressAutocompleteField: React.FC<AddressAutocompleteFieldProps> =
         return (
           <Box
             component="li"
-            key={`${option.lat}-${option.lng}-${option.displayName}`}
+            key={`${option.placeId || `${option.lat}-${option.lng}`}-${option.displayName}`}
             {...restProps}
             sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', py: 1, minHeight: 44 }}
           >

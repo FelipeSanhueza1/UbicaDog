@@ -7,6 +7,7 @@ import { calculateDistanceMeters, calculateEstimatedRadius, isValidCoordinates }
 import { broadcastRadarWave, emitSocketEvent } from '../services/socketService.js';
 import { sendPushByProximity, sendPushToUsers } from '../services/pushService.js';
 import { resolveAndStoreImage, ImageValidationError } from '../services/storageService.js';
+import { sendPerimeterEscapeAlertEmail } from '../services/emailService.js';
 
 export const SAFE_HOME_PERIMETER_METERS = 150;
 
@@ -1082,7 +1083,7 @@ export async function reportPublicQrScanLocation(req: Request, res: Response) {
         lostSince: true,
         coOwnerEmails: true,
         owner: {
-          select: { phone: true, subscriptionTier: true, role: true },
+          select: { email: true, phone: true, subscriptionTier: true, role: true },
         },
       },
     });
@@ -1206,6 +1207,7 @@ export async function reportPublicQrScanLocation(req: Request, res: Response) {
 
       void (async () => {
         const householdIds = await resolveHouseholdUserIds(petRow.ownerId, petRow.coOwnerEmails);
+        const householdEmails = [petRow.owner?.email || '', ...(petRow.coOwnerEmails || [])].filter(Boolean);
         await Promise.all([
           sendPushToUsers(householdIds, {
             title: `🚨 ¡${petRow.name} salió del Radio Hogar!`,
@@ -1229,9 +1231,18 @@ export async function reportPublicQrScanLocation(req: Request, res: Response) {
             },
             householdIds
           ),
+          sendPerimeterEscapeAlertEmail({
+            toEmails: householdEmails,
+            petName: petRow.name,
+            petId: petRow.id,
+            distanceFormatted: formattedDistance,
+            scanAddress,
+            latitude: latNum,
+            longitude: lngNum,
+          }),
         ]);
       })().catch((err) => {
-        console.warn('⚠️ [QrScan] Error enviando push de fuga perimetral:', err);
+        console.warn('⚠️ [QrScan] Error enviando push/email de fuga perimetral:', err);
       });
     } else {
       broadcastRadarWave({

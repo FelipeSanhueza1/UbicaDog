@@ -53,7 +53,7 @@ UbicaDog/
 ### Stack Detallado
 - **Frontend Web (`client/`)**: React `18.3`, TypeScript `5.7`, Vite `6`, Material UI (`@mui/material` `v6.4` + `@emotion`), `leaflet` `1.9.4` + `react-leaflet` `4.2`, `socket.io-client` `4.8`, `axios` `1.7`, HTML5 Canvas (generador de afiches PNG y compresión adaptativa de fotos de cámara).
 - **Backend (`server/`)**: Node.js `>=20`, Express `4.21`, TypeScript `5.7`, Prisma ORM `6.19`, PostgreSQL (`17.x` en Supabase / `15.3` en Docker local), `socket.io` `4.8`, `web-push` `4.0` (VAPID), `bcryptjs`, `jsonwebtoken`, `crypto` nativo (`HMAC-SHA256`), `zlib` nativo (gzip), `stripe` (legado/internacional).
-- **Testing y Verificación**: Vitest `4.1` + `@testing-library/react` (**54 tests unitarios pasando**: 41 en backend + 13 en frontend) + chequeo estático TypeScript en `server`, `client` y `mobile`.
+- **Testing y Verificación**: Vitest `4.1` + `@testing-library/react` (**64 tests unitarios pasando**: 48 en backend + 16 en frontend) + chequeo estático TypeScript en `server`, `client` y `mobile`.
 
 ---
 
@@ -164,6 +164,16 @@ VAPID_PUBLIC_KEY=<OPCIONAL>
 VAPID_PRIVATE_KEY=<OPCIONAL>
 VAPID_SUBJECT=mailto:soporte@ubicadog.com
 
+# Correo Transaccional (Resend recomendado o SendGrid; si no hay llaves, simula en consola)
+RESEND_API_KEY=<OPCIONAL_O_PROD>
+SENDGRID_API_KEY=<OPCIONAL_O_PROD>
+EMAIL_FROM="UbicaDog <contacto@ubicadog.cl>"
+
+# Seguridad y Despliegue Unificado (Hostinger VPS / AWS / Docker)
+CORS_STRICT=false
+CORS_ALLOWED_ORIGINS=<OPCIONAL_SEPARADO_POR_COMAS>
+SERVE_STATIC_CLIENT=false
+
 # Almacenamiento CDN de fotos en Supabase Storage (opcional; si falta, usa fallback inline comprimido)
 SUPABASE_URL=https://<PROJECT_REF>.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=<RESPALDAR_EN_GESTOR_SEGURO>
@@ -177,10 +187,11 @@ STRIPE_WEBHOOK_SECRET=<OPCIONAL>
 
 #### Variables de Frontend (`client/.env` / Vercel → *Environment Variables*)
 ```dotenv
+# En modo unificado (Hostinger VPS / Docker), pueden omitirse y el cliente usa automáticamente el mismo origen
 VITE_API_URL=https://<TU_SERVICIO_RENDER>.onrender.com/api
 VITE_SOCKET_URL=https://<TU_SERVICIO_RENDER>.onrender.com
-# Para futura migración del mapa a Google Maps Platform:
-VITE_GOOGLE_MAPS_API_KEY=<OPCIONAL_RESTRINGIDA_POR_DOMINIO>
+# Al definir esta llave, geoService activa automáticamente Google Places Autocomplete (con SessionToken) + Google Geocoder:
+VITE_GOOGLE_MAPS_API_KEY=<OPCIONAL_RESTRINGIDA_POR_HTTP_REFERRER>
 ```
 
 ---
@@ -207,24 +218,25 @@ VITE_GOOGLE_MAPS_API_KEY=<OPCIONAL_RESTRINGIDA_POR_DOMINIO>
    - *Solución*: Se eliminó el botón público `"Personal"`, se limpiaron avistamientos/tiendas de prueba y se protegió `/admin` exclusivamente con control de rol `admin` en JWT y middleware backend.
 8. **Lentitud y errores intermitentes al guardar/actualizar datos (P1.1)**:
    - *Causa*: `start.ts` ejecutaba `npx prisma db push` en cada despertar en frío de Render; `authMiddleware` consultaba PostgreSQL en cada request sin caché y convertía errores transitorios de BD en `401`; no había compresión gzip ni reintentos/precalentamiento en el cliente; `EditPetDialog` y `ProfilePage` reenviaban fotos Base64 sin cambios y cada mutación disparaba un `GET` completo redundante.
-   - *Solución*: `start.ts` compara el hash SHA-256 de `schema.prisma` contra `SystemConfig` omitiendo `prisma db push` cuando no hay cambios; `authMiddleware` añade caché TTL (30s) con invalidación en mutaciones y devuelve `503 DATABASE_UNAVAILABLE` ante caídas transitorias; se agregó compresión gzip nativa (`compression.ts`), servicio `storageService.ts` listo para **Supabase Storage** con *fallback* automático, consultas Prisma paralelizadas con `select` acotados y envío Push no bloqueante; en frontend se sumó `warmUpBackend()` (`/api/ping`), deduplicación de `GET` simultáneos, reintentos seguros ante `502`/`503`/`504`, compresión adaptativa con tope de peso, omisión de fotos sin cambios y actualizaciones optimistas/inmediatas sin recargas completas.
+   - *Solución*: `start.ts` omite `prisma db push` cuando el hash SHA-256 de `schema.prisma` no cambió; `authMiddleware` añade caché TTL (30s) con invalidación y `503 DATABASE_UNAVAILABLE` ante reconexiones; compresión gzip nativa (`compression.ts`); `storageService.ts` listo para **Supabase Storage** con *fallback* automático; consultas Prisma paralelizadas y Web Push no bloqueante; cliente con `warmUpBackend()` (`/api/ping`), deduplicación `GET`, reintentos seguros, compresión adaptativa y estado optimista.
+9. **Precisión de GPS en navegador, falsas alarmas de escaneo QR y exactitud de direcciones (P1.2)**:
+   - *Causa*: `getCurrentPosition` con `maximumAge: 15000` (y sin `enableHighAccuracy` en `PetPublicProfilePage`) aceptaba lecturas en caché de antena/IP con error de 500–2000 m, pudiendo disparar falsas fugas del Radio Hogar de 150 m.
+   - *Solución*: `getUserCoordinates` en `geoService.ts` usa `watchPosition` progresivo (`maximumAge: 0, enableHighAccuracy: true`) refinando hasta `<= 25m`, halo de precisión en `UbicaMap.tsx`, avisos claros de señal (`±Xm`) e instrucciones iOS/Android, normalización de abreviaturas de calles chilenas (`Av.`, `Pje.`, `Gral.`) e integración automática con **Google Maps Platform** (`Places Autocomplete` + `SessionToken` para ahorro de 75% en facturación + `Geocoder` exacto a techo) al configurar `VITE_GOOGLE_MAPS_API_KEY`.
+10. **Preparación Técnica P2/P3 (Seguridad Base, Correos de Fuga, Docker Todo-en-Uno Hostinger/AWS y Stores Móviles)**:
+   - *Implementado*: Cabeceras HTTP de seguridad, CORS estricto opcional y *rate-limiting* contra fuerza bruta/spam QR (`server/src/middleware/security.ts`); soporte **Resend** + **SendGrid** y correo urgente de fuga perimetral a todos los tutores del Plan Manada (`emailService.ts`); diagnóstico `GET /api/admin/readiness`; `Dockerfile` + `docker-compose.prod.yml` + `.env.production.example` para correr todo el monorepo unificado en **Hostinger KVM VPS** o **AWS**; y `mobile/eas.json` + permisos oficiales en `mobile/app.json` listos para **Apple App Store** y **Google Play Store**.
 
 ---
 
-## 7. Próximos Pasos Pendientes (Backlog Priorizado Paso a Paso)
+## 7. Próximos Pasos Operativos y de Lanzamiento (Checklist de Salida a Producción)
 
-Para abordar de forma ordenada en las siguientes sesiones (siempre comenzando en rama `develop`):
+Con toda la ingeniería de código de **P1** y **P2** ya implementada y probada en la rama `develop`, quedan las activaciones operativas y el endurecimiento adicional a medida:
 
-1. **P1 — Precisión del GPS en Navegador y Exactitud de Direcciones / Mapa** *(Siguiente paso inmediato)*:
-   - Corregir lectura inexacta de ubicación GPS en navegadores (ajustar estrategia de `enableHighAccuracy: true`, tiempos de espera, `watchPosition` para refinar precisión cuando el primer fix viene por antena/IP, y mensajes claros de permisos de localización en iOS/Chrome).
-   - Evaluar y ejecutar la migración planificada hacia **Google Maps Platform (`Maps JavaScript API` + `Places Autocomplete` + `Geocoding API`)** con restricciones de seguridad por dominio HTTP Referrer en Google Cloud Console para lograr exactitud total en numeración de calles en Chile y el mundo.
-2. **P1 (Configuración Cloud Opcional) — Activar Bucket Público en Supabase Storage**:
-   - El código en `server/src/services/storageService.ts` ya está operativo con *fallback* automático. Cuando desees migrar las fotos nuevas fuera de PostgreSQL, crea el bucket público `ubicadog-media` en Supabase Storage y carga `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` en Render.
-3. **P2 — Activación de Credenciales Reales en Mercado Pago Chile y Flow.cl**:
-   - Crear cuentas de comercio con RUT chileno en **Mercado Pago Developers** y **Flow.cl**.
-   - Cargar `MP_ACCESS_TOKEN`, `FLOW_API_KEY`, `FLOW_SECRET_KEY` y `FLOW_ENV=sandbox` en Render, probar con tarjetas Sandbox y luego pasar a `production` realizando una compra real de `$990 CLP` para verificar el abono bancario.
-4. **P2 — Seguridad Pre-Lanzamiento Público**:
-   - Rotar la contraseña de PostgreSQL en **Supabase → Database Settings** y actualizar `DATABASE_URL` en Render antes de abrir el registro masivo.
-   - Conectar proveedor de correo transaccional (**Resend** o **SendGrid**) con dominio propio para correos de bienvenida/verificación y alertas críticas.
-5. **P3 — Dogfooding Completo y Beta Cerrada (3 a 5 Usuarios Reales)**:
-   - Ejecutar prueba integral desde celular con datos móviles (4G/5G, fuera de Wi-Fi local) registrando mascota, descargando QR, activando Radio Hogar Verde y simulando escaneo de QR fuera de los 150m con un grupo pequeño de amigos/familiares.
+1. **Revisión e Integración de la Lista Personalizada de Seguridad y Vulnerabilidades del Fundador**:
+   - Recibir la lista de vectores/controles de seguridad que el fundador está preparando e implementarla sobre `server/src/middleware/security.ts` y los controladores.
+2. **Elección de Infraestructura Definitiva y Carga de Llaves Reales**:
+   - Elegir entre mantener stack separado o migrar todo el monorepo a **Hostinger VPS KVM** (usando `docker-compose.prod.yml` ya listo) o **AWS Lightsail**.
+   - Rotar contraseña de PostgreSQL, definir `JWT_SECRET` nuevo de 64 hex, y activar `CORS_STRICT=true`.
+   - Cargar `VITE_GOOGLE_MAPS_API_KEY` (restringida por dominio HTTP Referrer), `MP_ACCESS_TOKEN` / `FLOW_API_KEY` + `FLOW_SECRET_KEY` (probar en Sandbox y hacer compra real de `$990 CLP`), y `RESEND_API_KEY` con dominio verificado.
+3. **Dogfooding en Calle (4G/5G) y Publicación en Google Play / Apple App Store**:
+   - Probar en terreno con 3 a 5 usuarios reales (registro, Placa QR, Radio Hogar Verde 150 m y escaneo fuera del perímetro).
+   - Compilar y enviar binarios móviles con **Expo EAS** (`eas build --platform all --profile production` usando `mobile/eas.json`).

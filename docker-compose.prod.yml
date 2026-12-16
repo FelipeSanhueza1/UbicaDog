@@ -1,0 +1,62 @@
+# ==============================================================================
+# UbicaDog Production All-in-One Stack (Hostinger KVM VPS / AWS Lightsail)
+# Usage:
+#   1. Copy .env.production.example to .env.production and fill your secrets
+#   2. docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+#   3. Point Nginx / Caddy HTTPS domain (e.g., ubicadog.cl) to localhost:5001
+# ==============================================================================
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: ubicadog_postgres_prod
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ubicadog_prod}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD in .env.production}
+      POSTGRES_DB: ${POSTGRES_DB:-ubicadog}
+    volumes:
+      - ubicadog_pgdata_prod:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ubicadog_prod} -d ${POSTGRES_DB:-ubicadog}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VITE_GOOGLE_MAPS_API_KEY: ${VITE_GOOGLE_MAPS_API_KEY:-}
+    container_name: ubicadog_app_prod
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5001:5001"
+    environment:
+      NODE_ENV: production
+      PORT: 5001
+      SERVE_STATIC_CLIENT: "true"
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-ubicadog_prod}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-ubicadog}}
+      JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET in .env.production}
+      CLIENT_URL: ${CLIENT_URL:-https://ubicadog.cl}
+      BACKEND_PUBLIC_URL: ${BACKEND_PUBLIC_URL:-https://ubicadog.cl}
+      CORS_STRICT: ${CORS_STRICT:-true}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+      MP_ACCESS_TOKEN: ${MP_ACCESS_TOKEN:-}
+      MP_WEBHOOK_SECRET: ${MP_WEBHOOK_SECRET:-}
+      FLOW_API_KEY: ${FLOW_API_KEY:-}
+      FLOW_SECRET_KEY: ${FLOW_SECRET_KEY:-}
+      FLOW_ENV: ${FLOW_ENV:-production}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      SENDGRID_API_KEY: ${SENDGRID_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-UbicaDog <contacto@ubicadog.cl>}
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+      SUPABASE_STORAGE_BUCKET: ${SUPABASE_STORAGE_BUCKET:-ubicadog-media}
+
+volumes:
+  ubicadog_pgdata_prod:

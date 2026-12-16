@@ -1,7 +1,7 @@
 {
   "name": "UbicaDog - Red Georreferenciada de Rescate Animal",
   "short_name": "UbicaDog",
-  "description": "Comunidad georreferenciada en tiempo real para encontrar mascotas perdidas, reportar avistamientos callejeros y ubicar clínicas veterinarias de urgencia.",
+  "description": "Red comunitaria en tiempo real para encontrar mascotas perdidas, reportar avistamientos callejeros y proteger a tu mascota con Placa QR y Radio Hogar Verde.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",

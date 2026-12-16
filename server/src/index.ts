@@ -1,5 +1,7 @@
 import express from 'express';
 import http from 'http';
+import fs from 'fs';
+import path from 'path';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { Server as SocketIOServer } from 'socket.io';
@@ -19,30 +21,45 @@ import notificationRoutes from './routes/notificationRoutes.js';
 
 import { authMiddleware } from './middleware/auth.js';
 import { gzipCompressionMiddleware } from './middleware/compression.js';
+import {
+  securityHeadersMiddleware,
+  createCorsOptions,
+  isOriginAllowed,
+} from './middleware/security.js';
 import { initSocketService } from './services/socketService.js';
 import { handleStripeWebhook } from './controllers/stripeController.js';
 import { checkDatabaseHealth, prisma } from './services/prisma.js';
 import { ensureSeedData } from './services/seed.js';
 import { initWebPush } from './services/pushService.js';
 import { getStorageConfigStatus } from './services/storageService.js';
+import { getEmailServiceStatus } from './services/emailService.js';
 
 const app = express();
-const server = http.createServer(app);
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
 
+const server = http.createServer(app);
 const PORT = process.env.PORT || 5001;
 
 // Socket.io for Real-time Geofence Radar Waves
 const io = new SocketIOServer(server, {
   cors: {
-    origin: '*',
+    origin: (origin, callback) => {
+      if (isOriginAllowed(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error('Origin not allowed by UbicaDog Socket CORS policy'));
+      }
+    },
     methods: ['GET', 'POST', 'PATCH', 'DELETE'],
   },
 });
 
 initSocketService(io);
 
-// Middleware
-app.use(cors({ origin: '*' }));
+// Security, CORS & Compression Middleware
+app.use(securityHeadersMiddleware);
+app.use(cors(createCorsOptions()));
 app.use(gzipCompressionMiddleware());
 
 // Lightweight latency observability header for profiling saves/queries
@@ -90,14 +107,46 @@ app.use('/api/notifications', notificationRoutes);
 app.get('/api/health', async (req, res) => {
   const dbHealthy = await checkDatabaseHealth();
   const storageStatus = getStorageConfigStatus();
+  const emailStatus = getEmailServiceStatus();
   res.status(dbHealthy ? 200 : 503).json({
     status: dbHealthy ? 'ONLINE' : 'DEGRADED',
     service: 'UbicaDog Backend Radar & Directory Engine',
     database: dbHealthy ? 'POSTGRESQL_CONNECTED' : 'POSTGRESQL_DISCONNECTED',
     mediaStorage: storageStatus.mode,
+    emailProvider: emailStatus.provider,
     timestamp: new Date().toISOString(),
   });
 });
+
+// Unified Full-Stack Monorepo Mode (for Hostinger VPS / AWS Lightsail / single Docker container)
+const clientDistCandidates = [
+  process.env.CLIENT_DIST_PATH ? path.resolve(process.env.CLIENT_DIST_PATH) : '',
+  path.resolve(process.cwd(), '..', 'client', 'dist'),
+  path.resolve(process.cwd(), 'client', 'dist'),
+].filter(Boolean);
+
+const resolvedClientDist =
+  process.env.SERVE_STATIC_CLIENT === 'true'
+    ? clientDistCandidates.find((dir) => fs.existsSync(path.join(dir, 'index.html')))
+    : undefined;
+
+if (resolvedClientDist) {
+  app.use(
+    '/assets',
+    express.static(path.join(resolvedClientDist, 'assets'), {
+      maxAge: '365d',
+      immutable: true,
+    })
+  );
+  app.use(express.static(resolvedClientDist, { maxAge: '1h' }));
+
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api') || req.path.startsWith('/socket.io')) {
+      return next();
+    }
+    return res.sendFile(path.join(resolvedClientDist, 'index.html'));
+  });
+}
 
 async function bootstrapDatabase() {
   if (!process.env.DATABASE_URL) {
@@ -117,12 +166,17 @@ async function bootstrapDatabase() {
 
 server.listen(PORT, () => {
   const storageStatus = getStorageConfigStatus();
+  const emailStatus = getEmailServiceStatus();
   console.log(`===============================================`);
   console.log(`🐾 UbicaDog Server running on port ${PORT}`);
   console.log(`🛰️  Real-time Radar Socket.io active`);
   console.log(`🖼️  Media Storage mode: ${storageStatus.mode}`);
+  console.log(`✉️  Email Provider mode: ${emailStatus.provider}`);
+  if (resolvedClientDist) {
+    console.log(`🌐 Unified SPA Frontend served from ${resolvedClientDist}`);
+  }
   console.log(`💳 Payment Gateways active (Mercado Pago Chile & Flow.cl)`);
-  console.log(`🛡️  Admin portal endpoints mounted at /api/admin`);
+  console.log(`🛡️  Security headers, rate limits & /api/admin mounted`);
   console.log(`===============================================`);
   void bootstrapDatabase();
 });

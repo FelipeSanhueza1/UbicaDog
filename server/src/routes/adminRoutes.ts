@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   getSystemStats,
+  getLaunchReadiness,
   getAllUsers,
   updateUserRole,
   getAllSightingsAdmin,
@@ -15,6 +16,7 @@ const router = Router();
 router.use(requireAuth, requireRoles(['admin', 'employee']));
 
 router.get('/stats', getSystemStats);
+router.get('/readiness', requireRoles(['admin']), getLaunchReadiness);
 router.get('/users', getAllUsers);
 router.patch('/users/:userId/role', requireRoles(['admin']), updateUserRole);
 router.get('/sightings', getAllSightingsAdmin);

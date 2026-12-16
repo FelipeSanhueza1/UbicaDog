@@ -221,7 +221,7 @@ function LocateControl({
   onLocate,
   onError,
 }: {
-  onLocate: (lat: number, lng: number) => void;
+  onLocate: (lat: number, lng: number, accuracy?: number) => void;
   onError: (msg: string) => void;
 }) {
   const map = useMap();
@@ -229,11 +229,23 @@ function LocateControl({
 
   const handleLocate = async () => {
     setLoading(true);
+    let flewInitial = false;
     try {
-      const coords = await getUserCoordinates();
-      map.flyTo([coords.lat, coords.lng], 16, { duration: 1.5 });
+      const coords = await getUserCoordinates({
+        desiredAccuracyMeters: 22,
+        onProgress: (partial) => {
+          onLocate(partial.lat, partial.lng, partial.accuracy);
+          if (!flewInitial) {
+            flewInitial = true;
+            map.flyTo([partial.lat, partial.lng], 16, { duration: 1.2 });
+          }
+        },
+      });
+      map.flyTo([coords.lat, coords.lng], coords.precisionLevel === 'high' ? 17 : 16, {
+        duration: 1.1,
+      });
       sendUserLocation(coords.lat, coords.lng);
-      onLocate(coords.lat, coords.lng);
+      onLocate(coords.lat, coords.lng, coords.accuracy);
     } catch (err: any) {
       onError(err.message || 'No pudimos acceder a tu ubicación GPS.');
     } finally {
@@ -243,12 +255,13 @@ function LocateControl({
 
   return (
     <Box sx={{ position: 'absolute', bottom: { xs: 85, sm: 28 }, right: { xs: 16, sm: 28 }, zIndex: 1000 }}>
-      <Tooltip title="Centrar en mi ubicación GPS">
+      <Tooltip title={loading ? 'Refinando señal satelital GPS...' : 'Centrar en mi ubicación GPS precisa'}>
         <Fab
           color="primary"
           onClick={handleLocate}
           size="medium"
           disabled={loading}
+          aria-label="Centrar en mi ubicación GPS"
           sx={{
             boxShadow: '0 4px 14px rgba(37, 99, 235, 0.45)',
           }}
@@ -272,11 +285,11 @@ export const UbicaMap: React.FC<UbicaMapProps> = ({
   const centerLat = homeLocation?.lat || -33.4489;
   const centerLng = homeLocation?.lng || -70.6693;
 
-  const [userPos, setUserPos] = useState<{ lat: number; lng: number } | null>(null);
+  const [userPos, setUserPos] = useState<{ lat: number; lng: number; accuracy?: number } | null>(null);
   const [gpsError, setGpsError] = useState<string | null>(null);
 
-  const handleLocationFound = (lat: number, lng: number) => {
-    setUserPos({ lat, lng });
+  const handleLocationFound = (lat: number, lng: number, accuracy?: number) => {
+    setUserPos({ lat, lng, accuracy });
     onUserLocationFound?.(lat, lng);
   };
 
@@ -285,7 +298,7 @@ export const UbicaMap: React.FC<UbicaMapProps> = ({
       {gpsError && (
         <Snackbar
           open={Boolean(gpsError)}
-          autoHideDuration={6000}
+          autoHideDuration={7000}
           onClose={() => setGpsError(null)}
           anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
           sx={{ bottom: { xs: 90, sm: 40 } }}
@@ -305,6 +318,7 @@ export const UbicaMap: React.FC<UbicaMapProps> = ({
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          maxZoom={19}
         />
 
         <MapClickHandler onClick={onMapClick} />
@@ -410,20 +424,40 @@ export const UbicaMap: React.FC<UbicaMapProps> = ({
           </React.Fragment>
         ))}
 
-        {/* CURRENT USER GPS POSITION MARKER */}
+        {/* CURRENT USER GPS POSITION MARKER + ACCURACY HALO */}
         {userPos && (
-          <Marker position={[userPos.lat, userPos.lng]} icon={createUserLocationIcon()}>
-            <Popup>
-              <Box p={0.5}>
-                <Typography variant="subtitle2" fontWeight="800" color="primary">
-                  📍 Tu Ubicación Actual
-                </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  GPS activo ({userPos.lat.toFixed(4)}, {userPos.lng.toFixed(4)})
-                </Typography>
-              </Box>
-            </Popup>
-          </Marker>
+          <React.Fragment>
+            {userPos.accuracy && userPos.accuracy > 8 && userPos.accuracy < 2500 && (
+              <Circle
+                center={[userPos.lat, userPos.lng]}
+                radius={userPos.accuracy}
+                pathOptions={{
+                  color: '#2563EB',
+                  fillColor: '#3B82F6',
+                  fillOpacity: 0.12,
+                  weight: 1.5,
+                  dashArray: '4, 4',
+                }}
+              />
+            )}
+            <Marker position={[userPos.lat, userPos.lng]} icon={createUserLocationIcon()}>
+              <Popup>
+                <Box p={0.5}>
+                  <Typography variant="subtitle2" fontWeight="800" color="primary">
+                    📍 Tu Ubicación Actual
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" display="block">
+                    GPS activo ({userPos.lat.toFixed(5)}, {userPos.lng.toFixed(5)})
+                  </Typography>
+                  {userPos.accuracy && (
+                    <Typography variant="caption" fontWeight="700" color="primary.main" display="block">
+                      Precisión: ±{Math.round(userPos.accuracy)} m
+                    </Typography>
+                  )}
+                </Box>
+              </Popup>
+            </Marker>
+          </React.Fragment>
         )}
 
         {/* 1. LOST PETS WITH EXPANDING RED RADAR */}

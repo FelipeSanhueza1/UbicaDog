@@ -1,6 +1,21 @@
 import axios, { AxiosError, AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5001/api';
+function resolveDefaultApiBaseUrl(): string {
+  const configured = import.meta.env.VITE_API_URL;
+  if (configured && String(configured).trim()) {
+    return String(configured).trim();
+  }
+  if (
+    typeof window !== 'undefined' &&
+    window.location.hostname !== 'localhost' &&
+    window.location.hostname !== '127.0.0.1'
+  ) {
+    return `${window.location.origin}/api`;
+  }
+  return 'http://localhost:5001/api';
+}
+
+const API_BASE_URL = resolveDefaultApiBaseUrl();
 
 const REQUEST_TIMEOUT_MS = 35_000;
 const MAX_RETRY_ATTEMPTS = 2;

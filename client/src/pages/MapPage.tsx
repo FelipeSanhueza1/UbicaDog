@@ -32,7 +32,13 @@ import { useNavigate } from 'react-router-dom';
 import { UbicaMap } from '../components/Map/UbicaMap';
 import { api } from '../services/api';
 import { socket } from '../services/socket';
-import { searchPlaces, GeocodedPlace, calculateDistanceKm } from '../services/geoService';
+import {
+  searchPlaces,
+  resolveSelectedPlace,
+  getUserCoordinates,
+  GeocodedPlace,
+  calculateDistanceKm,
+} from '../services/geoService';
 import { useAuth } from '../context/AuthContext';
 import { Sighting, LostRadarPet, Pet } from '../types';
 
@@ -150,19 +156,26 @@ export const MapPage: React.FC<MapPageProps> = ({
       setCurrentUserCoords(coords);
       setFlyToCoords(coords);
       onActiveCoordsChange?.(coords);
-    } else if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-          setCurrentUserCoords(coords);
-          setFlyToCoords(coords);
-          onActiveCoordsChange?.(coords);
-        },
-        () => {
+    } else if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      let cancelled = false;
+      getUserCoordinates({
+        desiredAccuracyMeters: 30,
+        refinementWindowMs: 3500,
+        timeoutMs: 8000,
+      })
+        .then((coords) => {
+          if (cancelled) return;
+          const next = { lat: coords.lat, lng: coords.lng };
+          setCurrentUserCoords(next);
+          setFlyToCoords(next);
+          onActiveCoordsChange?.(next);
+        })
+        .catch(() => {
           // Keep default center if GPS not yet permitted
-        },
-        { enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 }
-      );
+        });
+      return () => {
+        cancelled = true;
+      };
     }
   }, [user?.id, user?.homeLatitude, user?.homeLongitude]);
 
@@ -249,19 +262,20 @@ export const MapPage: React.FC<MapPageProps> = ({
       setSearchResults(places);
       setNoSearchMatches(places.length === 0);
       setIsSearching(false);
-    }, 350);
+    }, 340);
 
     return () => clearTimeout(timer);
   }, [searchQuery, currentUserCoords]);
 
-  const handleSelectPlace = (place: GeocodedPlace) => {
-    const coords = { lat: place.lat, lng: place.lng };
+  const handleSelectPlace = async (place: GeocodedPlace) => {
+    setSearchResults([]);
+    setNoSearchMatches(false);
+    setSearchQuery(place.primaryText || place.displayName.split(',')[0]);
+    const resolved = await resolveSelectedPlace(place);
+    const coords = { lat: resolved.lat, lng: resolved.lng };
     setFlyToCoords(coords);
     setCurrentUserCoords(coords);
     onActiveCoordsChange?.(coords);
-    setSearchQuery(place.primaryText || place.displayName.split(',')[0]);
-    setSearchResults([]);
-    setNoSearchMatches(false);
   };
 
   const radarAnchor = currentUserCoords || flyToCoords;

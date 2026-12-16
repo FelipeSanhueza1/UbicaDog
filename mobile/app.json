@@ -2,11 +2,13 @@
   "expo": {
     "name": "UbicaDog",
     "slug": "ubicadog",
+    "scheme": "ubicadog",
     "version": "1.0.0",
     "sdkVersion": "58.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
+    "primaryColor": "#2563EB",
     "splash": {
       "image": "./assets/splash.png",
       "resizeMode": "contain",
@@ -15,19 +17,28 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.ubicadog.app",
+      "buildNumber": "1",
+      "config": {
+        "usesNonExemptEncryption": false
+      },
       "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "UbicaDog requiere acceso a tu ubicación para mostrar mascotas perdidas y reportar avistamientos en tu zona."
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSLocationWhenInUseUsageDescription": "UbicaDog utiliza tu ubicación GPS precisa para mostrarte mascotas perdidas cercanas, centrar el Radio Hogar Verde de 150m y publicar avistamientos callejeros en el punto exacto.",
+        "NSCameraUsageDescription": "UbicaDog utiliza tu cámara para fotografiar mascotas avistadas en la calle, subir la foto completa de tu mascota y escanear Placas Inteligentes QR de rescate.",
+        "NSPhotoLibraryUsageDescription": "UbicaDog accede a tu galería únicamente cuando eliges subir una foto de tu mascota o de un avistamiento para su ficha de rescate."
       }
     },
     "android": {
       "package": "com.ubicadog.app",
+      "versionCode": 1,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#2563EB"
       },
       "permissions": [
         "ACCESS_COARSE_LOCATION",
-        "ACCESS_FINE_LOCATION"
+        "ACCESS_FINE_LOCATION",
+        "CAMERA"
       ]
     }
   }

@@ -8,9 +8,7 @@ import { Text } from 'react-native';
 import { MapScreen } from './src/screens/MapScreen';
 import { QuickReportScreen } from './src/screens/QuickReportScreen';
 import { MyPetsScreen } from './src/screens/MyPetsScreen';
-import { VeterinariesScreen } from './src/screens/VeterinariesScreen';
 import { SubscriptionScreen } from './src/screens/SubscriptionScreen';
-import { EmployeeLoginScreen } from './src/screens/EmployeeLoginScreen';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -25,6 +23,7 @@ function HomeTabs() {
         headerTitleStyle: { fontWeight: '800' },
         tabBarActiveTintColor: '#2563EB',
         tabBarInactiveTintColor: '#64748B',
+        tabBarStyle: { minHeight: 58, paddingBottom: 6, paddingTop: 4 },
         tabBarLabelStyle: { fontWeight: '700', fontSize: 11 },
       }}
     >
@@ -32,25 +31,26 @@ function HomeTabs() {
         name="Map"
         component={MapScreen}
         options={{
-          title: 'Mapa y Radar',
+          title: 'Mapa y Radar en Vivo',
           tabBarLabel: 'Mapa',
           tabBarIcon: () => <Text style={{ fontSize: 18 }}>🗺️</Text>,
         }}
       />
       <Tab.Screen
-        name="Veterinaries"
-        component={VeterinariesScreen}
+        name="ReportStreet"
+        component={QuickReportScreen}
         options={{
-          title: 'Veterinarias',
-          tabBarLabel: 'Veterinarias',
-          tabBarIcon: () => <Text style={{ fontSize: 18 }}>🏥</Text>,
+          title: 'Reportar Avistamiento',
+          tabBarLabel: 'Reportar',
+          headerStyle: { backgroundColor: '#F97316' },
+          tabBarIcon: () => <Text style={{ fontSize: 18 }}>🚨</Text>,
         }}
       />
       <Tab.Screen
         name="MyPets"
         component={MyPetsScreen}
         options={{
-          title: 'Mis Mascotas',
+          title: 'Mis Mascotas y QR',
           tabBarLabel: 'Mascotas',
           tabBarIcon: () => <Text style={{ fontSize: 18 }}>🐾</Text>,
         }}
@@ -59,18 +59,9 @@ function HomeTabs() {
         name="Subscriptions"
         component={SubscriptionScreen}
         options={{
-          title: 'Membresías',
+          title: 'Planes UbicaDog',
           tabBarLabel: 'Planes',
           tabBarIcon: () => <Text style={{ fontSize: 18 }}>⭐</Text>,
-        }}
-      />
-      <Tab.Screen
-        name="EmployeeLogin"
-        component={EmployeeLoginScreen}
-        options={{
-          title: 'Portal Personal',
-          tabBarLabel: 'Personal',
-          tabBarIcon: () => <Text style={{ fontSize: 18 }}>🛡️</Text>,
         }}
       />
     </Tab.Navigator>

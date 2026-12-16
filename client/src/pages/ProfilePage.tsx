@@ -39,7 +39,11 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getApiErrorMessage } from '../services/api';
 import { compressImage } from '../utils/imageCompressor';
-import { getUserCoordinates, reverseGeocode } from '../services/geoService';
+import {
+  getUserCoordinates,
+  reverseGeocode,
+  formatGpsAccuracyFeedback,
+} from '../services/geoService';
 import { AddressAutocompleteField } from '../components/Common/AddressAutocompleteField';
 import {
   subscribeToWebPush,
@@ -69,6 +73,10 @@ export const ProfilePage: React.FC = () => {
   // UI state
   const [loading, setLoading] = useState(false);
   const [locatingGps, setLocatingGps] = useState(false);
+  const [gpsFeedback, setGpsFeedback] = useState<{
+    severity: 'success' | 'info' | 'warning';
+    label: string;
+  } | null>(null);
   const [compressingPhoto, setCompressingPhoto] = useState(false);
   const [pushLoading, setPushLoading] = useState(false);
   const [pushStatus, setPushStatus] = useState<{ severity: 'success' | 'warning' | 'error'; text: string } | null>(null);
@@ -141,10 +149,17 @@ export const ProfilePage: React.FC = () => {
   const handleDetectGps = async () => {
     setLocatingGps(true);
     setErrorMessage(null);
+    setGpsFeedback(null);
     try {
-      const coords = await getUserCoordinates();
+      const coords = await getUserCoordinates({
+        onProgress: (partial) => {
+          setHomeLatitude(partial.lat);
+          setHomeLongitude(partial.lng);
+        },
+      });
       setHomeLatitude(coords.lat);
       setHomeLongitude(coords.lng);
+      setGpsFeedback(formatGpsAccuracyFeedback(coords));
 
       const resolvedAddress = await reverseGeocode(coords.lat, coords.lng);
       if (resolvedAddress) {
@@ -427,6 +442,7 @@ export const ProfilePage: React.FC = () => {
                         setHomeAddress(place.displayName);
                         setHomeLatitude(place.lat);
                         setHomeLongitude(place.lng);
+                        setGpsFeedback(null);
                       }}
                     />
                   </Box>
@@ -441,12 +457,12 @@ export const ProfilePage: React.FC = () => {
                       disabled={locatingGps}
                       sx={{ minHeight: 44, fontWeight: 700 }}
                     >
-                      {locatingGps ? 'Detectando GPS...' : 'Usar mi ubicación GPS actual'}
+                      {locatingGps ? 'Refinando señal GPS...' : 'Usar mi ubicación GPS actual'}
                     </Button>
 
                     {homeLatitude && homeLongitude && (
                       <Chip
-                        label={`GPS Fijado: ${homeLatitude.toFixed(4)}, ${homeLongitude.toFixed(4)}`}
+                        label={`GPS Fijado: ${homeLatitude.toFixed(5)}, ${homeLongitude.toFixed(5)}`}
                         size="small"
                         color="success"
                         variant="outlined"
@@ -454,6 +470,12 @@ export const ProfilePage: React.FC = () => {
                       />
                     )}
                   </Box>
+
+                  {gpsFeedback && (
+                    <Alert severity={gpsFeedback.severity} sx={{ mt: 1.5, py: 0.4, borderRadius: 2 }}>
+                      {gpsFeedback.label}
+                    </Alert>
+                  )}
                 </Grid>
               </Grid>
             </Paper>

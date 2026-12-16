@@ -15,6 +15,7 @@ import {
   reportPublicQrScanLocation,
 } from '../controllers/petController.js';
 import { requireAuth } from '../middleware/auth.js';
+import { publicQrScanRateLimiter } from '../middleware/security.js';
 
 const router = Router();
 
@@ -30,6 +31,6 @@ router.post('/:petId/red-alert', requireAuth, activateRedAlert72h);
 router.post('/:petId/unlock-flyer', requireAuth, unlockPetFlyer);
 router.get('/radar-active', getLostPetsRadar);
 router.get('/public/:petId', getPublicPetProfile);
-router.post('/public/:petId/scan-alert', reportPublicQrScanLocation);
+router.post('/public/:petId/scan-alert', publicQrScanRateLimiter, reportPublicQrScanLocation);
 
 export default router;

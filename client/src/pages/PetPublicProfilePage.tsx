@@ -21,8 +21,8 @@ import {
   MedicalServices as MedIcon,
   Share as ShareIcon,
 } from '@mui/icons-material';
-import { api } from '../services/api';
-import { reverseGeocode } from '../services/geoService';
+import { api, getApiErrorMessage } from '../services/api';
+import { getUserCoordinates, reverseGeocode } from '../services/geoService';
 import { PetPhotoFrame } from '../components/Common/PetPhotoFrame';
 
 export const PetPublicProfilePage: React.FC = () => {
@@ -39,54 +39,46 @@ export const PetPublicProfilePage: React.FC = () => {
       try {
         const res = await api.get(`/pets/public/${petId}`);
         setPet(res.data.pet);
-      } catch (err: any) {
+      } catch {
         setError('No se pudo encontrar la ficha de la mascota. Verifica el código escaneado.');
       } finally {
         setLoading(false);
       }
     };
-    fetchPet();
+    void fetchPet();
   }, [petId]);
 
-  const handleSendGPSLocation = () => {
-    if (!navigator.geolocation) {
-      setGpsStatusMsg({ severity: 'error', text: 'Tu navegador no soporta geolocalización.' });
-      return;
-    }
-
+  const handleSendGPSLocation = async () => {
     setGpsSending(true);
     setGpsStatusMsg(null);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        try {
-          const streetAddress = await reverseGeocode(pos.coords.latitude, pos.coords.longitude);
-          const res = await api.post(`/pets/public/${pet.id}/scan-alert`, {
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
-            address: streetAddress,
-          });
-          setGpsSent(true);
-          setGpsStatusMsg({
-            severity: res.data?.escapedSafePerimeter ? 'warning' : 'success',
-            text: res.data?.message || '¡Ubicación enviada al dueño!',
-          });
-        } catch (err: any) {
-          setGpsStatusMsg({
-            severity: 'error',
-            text: err?.response?.data?.error || 'No pudimos enviar la ubicación. Intenta nuevamente.',
-          });
-        } finally {
-          setGpsSending(false);
-        }
-      },
-      () => {
-        setGpsStatusMsg({
-          severity: 'warning',
-          text: 'Por favor autoriza el permiso de GPS para compartir la ubicación exacta al dueño.',
-        });
-        setGpsSending(false);
-      }
-    );
+    try {
+      // High-accuracy satellite/Wi-Fi refinement avoids false >150m Radio Hogar escape triggers
+      const coords = await getUserCoordinates({
+        desiredAccuracyMeters: 25,
+        refinementWindowMs: 4500,
+      });
+      const streetAddress = await reverseGeocode(coords.lat, coords.lng);
+      const res = await api.post(`/pets/public/${pet.id}/scan-alert`, {
+        latitude: coords.lat,
+        longitude: coords.lng,
+        address: streetAddress,
+      });
+      setGpsSent(true);
+      setGpsStatusMsg({
+        severity: res.data?.escapedSafePerimeter ? 'warning' : 'success',
+        text: res.data?.message || '¡Ubicación enviada al dueño!',
+      });
+    } catch (err: any) {
+      const isGeoMessage = err instanceof Error && !err.hasOwnProperty('response');
+      setGpsStatusMsg({
+        severity: isGeoMessage ? 'warning' : 'error',
+        text: isGeoMessage
+          ? err.message
+          : getApiErrorMessage(err, 'No pudimos enviar la ubicación. Intenta nuevamente.'),
+      });
+    } finally {
+      setGpsSending(false);
+    }
   };
 
   if (loading) {

@@ -31,7 +31,12 @@ import {
 import { api, getApiErrorMessage } from '../../services/api';
 import { Species, CollarStatus, AnimalCondition, Sighting } from '../../types';
 import { compressImage } from '../../utils/imageCompressor';
-import { getUserCoordinates, reverseGeocode } from '../../services/geoService';
+import {
+  getUserCoordinates,
+  reverseGeocode,
+  formatGpsAccuracyFeedback,
+} from '../../services/geoService';
+import { AddressAutocompleteField } from '../Common/AddressAutocompleteField';
 
 interface QuickSightingDialogProps {
   open: boolean;
@@ -58,6 +63,10 @@ export const QuickSightingDialog: React.FC<QuickSightingDialogProps> = ({
   const [contactPhone, setContactPhone] = useState('');
   const [loading, setLoading] = useState(false);
   const [locatingGps, setLocatingGps] = useState(false);
+  const [gpsFeedback, setGpsFeedback] = useState<{
+    severity: 'success' | 'info' | 'warning';
+    label: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -68,10 +77,17 @@ export const QuickSightingDialog: React.FC<QuickSightingDialogProps> = ({
   const handleUseCurrentLocation = async () => {
     setLocatingGps(true);
     setError(null);
+    setGpsFeedback(null);
     try {
-      const coords = await getUserCoordinates();
+      const coords = await getUserCoordinates({
+        onProgress: (partial) => {
+          setLat(partial.lat);
+          setLng(partial.lng);
+        },
+      });
       setLat(coords.lat);
       setLng(coords.lng);
+      setGpsFeedback(formatGpsAccuracyFeedback(coords));
       const streetName = await reverseGeocode(coords.lat, coords.lng);
       setAddress(streetName);
     } catch (err: any) {
@@ -422,29 +438,41 @@ export const QuickSightingDialog: React.FC<QuickSightingDialogProps> = ({
           <Typography variant="subtitle2" fontWeight="700" gutterBottom>
             5. Lugar donde se vio:
           </Typography>
-          <Grid container spacing={1} sx={{ mb: 2 }}>
-            <Grid item xs={9}>
-              <TextField
-                fullWidth
-                size="small"
+          <Grid container spacing={1.5} sx={{ mb: gpsFeedback ? 1.2 : 2 }}>
+            <Grid item xs={12} sm={8}>
+              <AddressAutocompleteField
+                label="Calle, número o esquina"
+                placeholder="Ej. Av. Vicuña Mackenna 4860, Macul"
                 value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder="Calle, esquina, parque o punto de referencia"
+                nearCoords={{ lat, lng }}
+                onAddressChange={(addr) => setAddress(addr)}
+                onPlaceSelected={(place) => {
+                  setAddress(place.displayName);
+                  setLat(place.lat);
+                  setLng(place.lng);
+                  setGpsFeedback(null);
+                }}
               />
             </Grid>
-            <Grid item xs={3}>
+            <Grid item xs={12} sm={4}>
               <Button
                 fullWidth
                 variant="outlined"
                 startIcon={locatingGps ? <CircularProgress size={16} /> : <GpsIcon />}
                 disabled={locatingGps}
                 onClick={handleUseCurrentLocation}
-                sx={{ height: 40, fontWeight: 700 }}
+                sx={{ minHeight: 54, fontWeight: 700 }}
               >
-                {locatingGps ? 'Buscando...' : 'GPS'}
+                {locatingGps ? 'Refinando...' : 'Mi GPS'}
               </Button>
             </Grid>
           </Grid>
+
+          {gpsFeedback && (
+            <Alert severity={gpsFeedback.severity} sx={{ mb: 2, py: 0.4, borderRadius: 2 }}>
+              {gpsFeedback.label}
+            </Alert>
+          )}
 
           {/* 6. Optional Notes & Phone */}
           <Grid container spacing={2}>

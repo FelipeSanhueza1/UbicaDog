@@ -25,7 +25,11 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { api, getApiErrorMessage } from '../../services/api';
 import { Pet, Species, PetSize } from '../../types';
-import { getUserCoordinates, reverseGeocode } from '../../services/geoService';
+import {
+  getUserCoordinates,
+  reverseGeocode,
+  formatGpsAccuracyFeedback,
+} from '../../services/geoService';
 import { AddressAutocompleteField } from '../Common/AddressAutocompleteField';
 import { compressImage } from '../../utils/imageCompressor';
 
@@ -59,6 +63,10 @@ export const RegisterPetDialog: React.FC<RegisterPetDialogProps> = ({
   const [allergies, setAllergies] = useState('');
   const [loading, setLoading] = useState(false);
   const [locatingGps, setLocatingGps] = useState(false);
+  const [gpsFeedback, setGpsFeedback] = useState<{
+    severity: 'success' | 'info' | 'warning';
+    label: string;
+  } | null>(null);
   const [imageCompressing, setImageCompressing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [upgradeRequired, setUpgradeRequired] = useState(false);
@@ -68,10 +76,17 @@ export const RegisterPetDialog: React.FC<RegisterPetDialogProps> = ({
   const handleUseGPS = async () => {
     setLocatingGps(true);
     setError(null);
+    setGpsFeedback(null);
     try {
-      const coords = await getUserCoordinates();
+      const coords = await getUserCoordinates({
+        onProgress: (partial) => {
+          setHomeLatitude(partial.lat);
+          setHomeLongitude(partial.lng);
+        },
+      });
       setHomeLatitude(coords.lat);
       setHomeLongitude(coords.lng);
+      setGpsFeedback(formatGpsAccuracyFeedback(coords));
       const street = await reverseGeocode(coords.lat, coords.lng);
       setHomeAddress(street);
     } catch (err: any) {
@@ -260,7 +275,7 @@ export const RegisterPetDialog: React.FC<RegisterPetDialogProps> = ({
             Ubicación del Hogar (Punto de anclaje para el radar)
           </Typography>
 
-          <Grid container spacing={2} sx={{ mb: 3 }}>
+          <Grid container spacing={2} sx={{ mb: gpsFeedback ? 1.5 : 3 }}>
             <Grid item xs={12} sm={8}>
               <AddressAutocompleteField
                 label="Dirección del hogar *"
@@ -272,6 +287,7 @@ export const RegisterPetDialog: React.FC<RegisterPetDialogProps> = ({
                   setHomeAddress(place.displayName);
                   setHomeLatitude(place.lat);
                   setHomeLongitude(place.lng);
+                  setGpsFeedback(null);
                 }}
               />
             </Grid>
@@ -284,10 +300,16 @@ export const RegisterPetDialog: React.FC<RegisterPetDialogProps> = ({
                 onClick={handleUseGPS}
                 sx={{ height: 54, fontWeight: 700 }}
               >
-                {locatingGps ? 'Detectando...' : 'Fijar Casa con GPS'}
+                {locatingGps ? 'Refinando GPS...' : 'Fijar Casa con GPS'}
               </Button>
             </Grid>
           </Grid>
+
+          {gpsFeedback && (
+            <Alert severity={gpsFeedback.severity} sx={{ mb: 2.5, py: 0.4, borderRadius: 2 }}>
+              {gpsFeedback.label}
+            </Alert>
+          )}
 
           <Typography variant="subtitle2" color="primary" fontWeight="700" gutterBottom>
             Foto y Salud de la Mascota

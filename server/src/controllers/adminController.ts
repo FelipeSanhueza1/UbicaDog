@@ -5,6 +5,50 @@ import { isValidCoordinates } from '../services/geoService.js';
 import { AuthenticatedRequest, invalidateAuthUserCache } from '../middleware/auth.js';
 import { broadcastRadarWave } from '../services/socketService.js';
 import { Role } from '../types/index.js';
+import { checkDatabaseHealth } from '../services/prisma.js';
+import { getStorageConfigStatus } from '../services/storageService.js';
+import { getPaymentProvidersStatus } from '../services/paymentService.js';
+import { getEmailServiceStatus } from '../services/emailService.js';
+import { getVapidPublicKey } from '../services/pushService.js';
+
+export async function getLaunchReadiness(req: AuthenticatedRequest, res: Response) {
+  try {
+    const [dbHealthy, vapidPublicKey] = await Promise.all([
+      checkDatabaseHealth(),
+      getVapidPublicKey(),
+    ]);
+    const storage = getStorageConfigStatus();
+    const payments = getPaymentProvidersStatus();
+    const email = getEmailServiceStatus();
+    const jwtConfigured = Boolean(
+      process.env.JWT_SECRET &&
+        process.env.JWT_SECRET.length >= 24 &&
+        !process.env.JWT_SECRET.includes('ubicadog_super_secret')
+    );
+
+    return res.json({
+      readiness: {
+        environment: process.env.NODE_ENV || 'development',
+        database: { connected: dbHealthy },
+        security: {
+          customJwtSecret: jwtConfigured,
+          corsStrict: process.env.CORS_STRICT === 'true',
+          recaptchaEnabled: Boolean(process.env.RECAPTCHA_SECRET_KEY),
+        },
+        mediaStorage: storage,
+        emailService: email,
+        webPush: { vapidReady: Boolean(vapidPublicKey) },
+        paymentGateways: payments,
+        checkedAt: new Date().toISOString(),
+      },
+    });
+  } catch (error) {
+    console.error('getLaunchReadiness error:', error);
+    return res
+      .status(500)
+      .json({ code: 'INTERNAL_ERROR', error: 'Error al consultar diagnóstico de lanzamiento.' });
+  }
+}
 
 export async function getSystemStats(req: AuthenticatedRequest, res: Response) {
   try {

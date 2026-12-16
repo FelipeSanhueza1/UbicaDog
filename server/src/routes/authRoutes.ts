@@ -9,13 +9,14 @@ import {
 } from '../controllers/authController.js';
 import { requireAuth } from '../middleware/auth.js';
 import { verifyRecaptcha } from '../middleware/recaptcha.js';
+import { authAttemptRateLimiter } from '../middleware/security.js';
 
 const router = Router();
 
-router.post('/register', verifyRecaptcha, register);
-router.post('/login', verifyRecaptcha, login);
-router.post('/employee-login', employeeLogin);
-router.post('/google', googleLogin);
+router.post('/register', authAttemptRateLimiter, verifyRecaptcha, register);
+router.post('/login', authAttemptRateLimiter, verifyRecaptcha, login);
+router.post('/employee-login', authAttemptRateLimiter, employeeLogin);
+router.post('/google', authAttemptRateLimiter, googleLogin);
 router.get('/me', requireAuth, getProfile);
 router.put('/profile', requireAuth, updateProfile);
 

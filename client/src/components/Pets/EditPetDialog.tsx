@@ -28,7 +28,11 @@ import {
 } from '@mui/icons-material';
 import { api, getApiErrorMessage } from '../../services/api';
 import { Pet, Species, PetSize } from '../../types';
-import { getUserCoordinates, reverseGeocode } from '../../services/geoService';
+import {
+  getUserCoordinates,
+  reverseGeocode,
+  formatGpsAccuracyFeedback,
+} from '../../services/geoService';
 import { AddressAutocompleteField } from '../Common/AddressAutocompleteField';
 import { PetPhotoFrame } from '../Common/PetPhotoFrame';
 import { compressImage } from '../../utils/imageCompressor';
@@ -72,6 +76,10 @@ export const EditPetDialog: React.FC<EditPetDialogProps> = ({
 
   const [saving, setSaving] = useState(false);
   const [locatingGps, setLocatingGps] = useState(false);
+  const [gpsFeedback, setGpsFeedback] = useState<{
+    severity: 'success' | 'info' | 'warning';
+    label: string;
+  } | null>(null);
   const [compressing, setCompressing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -98,16 +106,24 @@ export const EditPetDialog: React.FC<EditPetDialogProps> = ({
       setSterilized(Boolean(pet.medicalRecord?.sterilized));
       setCoOwnersInput(pet.coOwnerEmails?.join(', ') || '');
       setError(null);
+      setGpsFeedback(null);
     }
   }, [pet, open]);
 
   const handleUseGPS = async () => {
     setLocatingGps(true);
     setError(null);
+    setGpsFeedback(null);
     try {
-      const coords = await getUserCoordinates();
+      const coords = await getUserCoordinates({
+        onProgress: (partial) => {
+          setHomeLatitude(partial.lat);
+          setHomeLongitude(partial.lng);
+        },
+      });
       setHomeLatitude(coords.lat);
       setHomeLongitude(coords.lng);
+      setGpsFeedback(formatGpsAccuracyFeedback(coords));
       const street = await reverseGeocode(coords.lat, coords.lng);
       setHomeAddress(street);
     } catch (err: any) {
@@ -387,7 +403,7 @@ export const EditPetDialog: React.FC<EditPetDialogProps> = ({
           <Typography variant="subtitle2" color="primary" fontWeight="700" gutterBottom>
             Ubicación del Hogar (Centro del Radio Hogar Verde de 150m)
           </Typography>
-          <Grid container spacing={2} sx={{ mb: 2.5 }}>
+          <Grid container spacing={2} sx={{ mb: gpsFeedback ? 1.5 : 2.5 }}>
             <Grid item xs={12} sm={8}>
               <AddressAutocompleteField
                 label="Dirección del hogar *"
@@ -399,6 +415,7 @@ export const EditPetDialog: React.FC<EditPetDialogProps> = ({
                   setHomeAddress(place.displayName);
                   setHomeLatitude(place.lat);
                   setHomeLongitude(place.lng);
+                  setGpsFeedback(null);
                 }}
               />
             </Grid>
@@ -412,10 +429,16 @@ export const EditPetDialog: React.FC<EditPetDialogProps> = ({
                 onClick={handleUseGPS}
                 sx={{ minHeight: 54, fontWeight: 700 }}
               >
-                {locatingGps ? 'Detectando...' : 'Actualizar con GPS'}
+                {locatingGps ? 'Refinando GPS...' : 'Actualizar con GPS'}
               </Button>
             </Grid>
           </Grid>
+
+          {gpsFeedback && (
+            <Alert severity={gpsFeedback.severity} sx={{ mb: 2, py: 0.4, borderRadius: 2 }}>
+              {gpsFeedback.label}
+            </Alert>
+          )}
 
           <Divider sx={{ my: 2 }} />
 

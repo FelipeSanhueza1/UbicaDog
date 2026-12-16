@@ -16,6 +16,7 @@ build/
 # Environment Variables & Secrets (CRITICAL)
 .env
 .env.local
+.env.production
 .env.development.local
 .env.test.local
 .env.production.local
@@ -23,6 +24,7 @@ build/
 
 # Keep .env.example tracked
 !.env.example
+!.env.production.example
 !server/.env.example
 !client/.env.example
 
