@@ -5,6 +5,7 @@ import { mapPet } from './dbMappers.js';
 import { calculateEstimatedRadius } from './geoService.js';
 import { broadcastRadarWave, emitSocketEvent } from './socketService.js';
 import { sendPushByProximity } from './pushService.js';
+import { invalidateAuthUserCache } from '../middleware/auth.js';
 import { SubscriptionTier } from '../types/index.js';
 
 export type PaymentProviderId = 'mercadopago' | 'flow';
@@ -629,6 +630,7 @@ export async function fulfillPaymentOrder(orderId: string, externalId?: string) 
         },
       }),
     ]);
+    invalidateAuthUserCache(updatedOrder.userId);
   } else if (updatedOrder.productType === 'plate_digital' && updatedOrder.petId) {
     const petRow = await prisma.pet.update({
       where: { id: updatedOrder.petId },

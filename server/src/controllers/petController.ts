@@ -6,6 +6,7 @@ import { Species, PetSize, User } from '../types/index.js';
 import { calculateDistanceMeters, calculateEstimatedRadius, isValidCoordinates } from '../services/geoService.js';
 import { broadcastRadarWave, emitSocketEvent } from '../services/socketService.js';
 import { sendPushByProximity, sendPushToUsers } from '../services/pushService.js';
+import { resolveAndStoreImage, ImageValidationError } from '../services/storageService.js';
 
 export const SAFE_HOME_PERIMETER_METERS = 150;
 
@@ -112,19 +113,6 @@ export async function registerPet(req: AuthenticatedRequest, res: Response) {
   if (!req.user) return res.status(401).json({ code: 'UNAUTHORIZED', error: 'No autenticado.' });
 
   try {
-    const userPaid = isPaidTier(req.user.subscriptionTier, req.user.role);
-    const currentPetCount = await prisma.pet.count({
-      where: { ownerId: req.user.id },
-    });
-
-    if (!userPaid && currentPetCount >= 1) {
-      return res.status(403).json({
-        code: 'SUBSCRIPTION_LIMIT_REACHED',
-        error:
-          'Has alcanzado el límite de 1 mascota del Plan Gratuito. Suscríbete a Plan Tutor Pro ($2.990 CLP/mes) o Plan Manada ($4.990 CLP/mes) para registrar mascotas ilimitadas.',
-      });
-    }
-
     const {
       name,
       species,
@@ -146,7 +134,8 @@ export async function registerPet(req: AuthenticatedRequest, res: Response) {
       coOwnerEmails,
     } = req.body;
 
-    if (!name || !species || homeLatitude === undefined || homeLongitude === undefined) {
+    // Validate required fields & coordinates BEFORE querying the database
+    if (!name || !String(name).trim() || !species || homeLatitude === undefined || homeLongitude === undefined) {
       return res.status(400).json({ code: 'MISSING_FIELDS', error: 'Nombre, especie y ubicación de casa son requeridos.' });
     }
 
@@ -156,19 +145,40 @@ export async function registerPet(req: AuthenticatedRequest, res: Response) {
       return res.status(400).json({ code: 'INVALID_COORDINATES', error: 'Coordenadas del hogar fuera de rango válido.' });
     }
 
+    const userPaid = isPaidTier(req.user.subscriptionTier, req.user.role);
     const normalizedChip =
       microchipNumber && String(microchipNumber).trim() !== '' ? String(microchipNumber).trim() : null;
+    const petId = `pet_${Date.now()}`;
 
-    if (normalizedChip) {
-      const existingChip = await prisma.pet.findUnique({
-        where: { microchipNumber: normalizedChip },
+    // Run independent DB checks and optional Supabase Storage upload concurrently
+    const [currentPetCount, existingChip, storedImage] = await Promise.all([
+      userPaid
+        ? Promise.resolve(0)
+        : prisma.pet.count({ where: { ownerId: req.user.id } }),
+      normalizedChip
+        ? prisma.pet.findUnique({
+            where: { microchipNumber: normalizedChip },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+      photoUrl
+        ? resolveAndStoreImage(String(photoUrl), { folder: 'pets', entityId: petId })
+        : Promise.resolve({ url: '', storedInCloud: false }),
+    ]);
+
+    if (!userPaid && currentPetCount >= 1) {
+      return res.status(403).json({
+        code: 'SUBSCRIPTION_LIMIT_REACHED',
+        error:
+          'Has alcanzado el límite de 1 mascota del Plan Gratuito. Suscríbete a Plan Tutor Pro ($2.990 CLP/mes) o Plan Manada ($4.990 CLP/mes) para registrar mascotas ilimitadas.',
       });
-      if (existingChip) {
-        return res.status(409).json({
-          code: 'DUPLICATE_MICROCHIP',
-          error: 'Ya existe una mascota registrada en UbicaDog con ese número de microchip.',
-        });
-      }
+    }
+
+    if (existingChip) {
+      return res.status(409).json({
+        code: 'DUPLICATE_MICROCHIP',
+        error: 'Ya existe una mascota registrada en UbicaDog con ese número de microchip.',
+      });
     }
 
     const canLinkCoOwners = req.user.subscriptionTier === 'family_pack' || req.user.role === 'admin';
@@ -176,7 +186,6 @@ export async function registerPet(req: AuthenticatedRequest, res: Response) {
       ? sanitizeCoOwnerEmails(coOwnerEmails).filter((e) => e !== req.user?.email.toLowerCase())
       : [];
 
-    const petId = `pet_${Date.now()}`;
     const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(
       `https://ubicadog.com/p/${petId}`
     )}`;
@@ -193,7 +202,9 @@ export async function registerPet(req: AuthenticatedRequest, res: Response) {
         color: color ? String(color).trim() : 'No especificado',
         microchipNumber: normalizedChip,
         collarDetails: collarDetails ? String(collarDetails) : null,
-        photoUrl: photoUrl || 'https://images.unsplash.com/photo-1543466835-00a7907e9de1?auto=format&fit=crop&w=600&q=80',
+        photoUrl:
+          storedImage.url ||
+          'https://images.unsplash.com/photo-1543466835-00a7907e9de1?auto=format&fit=crop&w=600&q=80',
         homeLatitude: latNum,
         homeLongitude: lngNum,
         homeAddress: homeAddress || 'Dirección registrada',
@@ -214,6 +225,9 @@ export async function registerPet(req: AuthenticatedRequest, res: Response) {
       pet: mapPet(createdRow),
     });
   } catch (error) {
+    if (error instanceof ImageValidationError) {
+      return res.status(error.statusCode).json({ code: error.code, error: error.message });
+    }
     console.error('registerPet error:', error);
     return res.status(500).json({ code: 'INTERNAL_ERROR', error: 'Error al registrar mascota.' });
   }
@@ -227,19 +241,6 @@ export async function updatePet(req: AuthenticatedRequest, res: Response) {
 
   try {
     const petId = String(req.params.petId);
-    const petRow = await prisma.pet.findUnique({
-      where: { id: petId },
-      include: { owner: { select: { email: true, subscriptionTier: true, role: true } } },
-    });
-
-    if (!petRow) {
-      return res.status(404).json({ code: 'NOT_FOUND', error: 'Mascota no encontrada.' });
-    }
-
-    if (!hasPetAccess(petRow, req.user)) {
-      return res.status(403).json({ code: 'FORBIDDEN', error: 'No tienes permisos para editar esta mascota.' });
-    }
-
     const {
       name,
       species,
@@ -266,33 +267,67 @@ export async function updatePet(req: AuthenticatedRequest, res: Response) {
       return res.status(400).json({ code: 'MISSING_FIELDS', error: 'El nombre de la mascota no puede estar vacío.' });
     }
 
-    let nextLat = petRow.homeLatitude;
-    let nextLng = petRow.homeLongitude;
+    const requestedChip =
+      microchipNumber !== undefined && String(microchipNumber).trim() !== ''
+        ? String(microchipNumber).trim()
+        : null;
+    const hasNewPhotoData = typeof photoUrl === 'string' && photoUrl.trim().startsWith('data:');
+
+    // Fetch minimal fields (omitting large photoUrl/qrCodeUrl blobs) in parallel with chip check & cloud upload
+    const [petRow, duplicateChipRow, storedImage] = await Promise.all([
+      prisma.pet.findUnique({
+        where: { id: petId },
+        select: {
+          id: true,
+          ownerId: true,
+          coOwnerEmails: true,
+          homeLatitude: true,
+          homeLongitude: true,
+          microchipNumber: true,
+          owner: { select: { email: true, subscriptionTier: true, role: true } },
+        },
+      }),
+      requestedChip
+        ? prisma.pet.findFirst({
+            where: { microchipNumber: requestedChip, id: { not: petId } },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+      hasNewPhotoData
+        ? resolveAndStoreImage(photoUrl, { folder: 'pets', entityId: petId })
+        : Promise.resolve(null),
+    ]);
+
+    if (!petRow) {
+      return res.status(404).json({ code: 'NOT_FOUND', error: 'Mascota no encontrada.' });
+    }
+
+    if (!hasPetAccess(petRow, req.user)) {
+      return res.status(403).json({ code: 'FORBIDDEN', error: 'No tienes permisos para editar esta mascota.' });
+    }
+
+    const updateData: Record<string, unknown> = {};
+
     if (homeLatitude !== undefined || homeLongitude !== undefined) {
-      nextLat = homeLatitude !== undefined ? Number(homeLatitude) : petRow.homeLatitude;
-      nextLng = homeLongitude !== undefined ? Number(homeLongitude) : petRow.homeLongitude;
+      const nextLat = homeLatitude !== undefined ? Number(homeLatitude) : petRow.homeLatitude;
+      const nextLng = homeLongitude !== undefined ? Number(homeLongitude) : petRow.homeLongitude;
       if (!isValidCoordinates(nextLat, nextLng)) {
         return res.status(400).json({ code: 'INVALID_COORDINATES', error: 'Coordenadas del hogar fuera de rango válido.' });
       }
+      updateData.homeLatitude = nextLat;
+      updateData.homeLongitude = nextLng;
     }
 
-    let nextChip = petRow.microchipNumber;
     if (microchipNumber !== undefined) {
-      nextChip = String(microchipNumber).trim() !== '' ? String(microchipNumber).trim() : null;
-      if (nextChip && nextChip !== petRow.microchipNumber) {
-        const duplicate = await prisma.pet.findFirst({
-          where: { microchipNumber: nextChip, id: { not: petId } },
+      if (requestedChip && requestedChip !== petRow.microchipNumber && duplicateChipRow) {
+        return res.status(409).json({
+          code: 'DUPLICATE_MICROCHIP',
+          error: 'Ese número de microchip ya está asociado a otra mascota.',
         });
-        if (duplicate) {
-          return res.status(409).json({
-            code: 'DUPLICATE_MICROCHIP',
-            error: 'Ese número de microchip ya está asociado a otra mascota.',
-          });
-        }
       }
+      updateData.microchipNumber = requestedChip;
     }
 
-    let nextCoOwners = petRow.coOwnerEmails;
     if (coOwnerEmails !== undefined) {
       const requestedEmails = sanitizeCoOwnerEmails(coOwnerEmails).filter(
         (e) => e !== (petRow.owner?.email || '').toLowerCase()
@@ -308,37 +343,36 @@ export async function updatePet(req: AuthenticatedRequest, res: Response) {
           error: 'Vincular hasta 3 tutores simultáneos requiere el Plan Manada / Hogar Múltiple ($4.990 CLP/mes).',
         });
       }
-      nextCoOwners = ownerHasFamilyPlan ? requestedEmails : [];
+      updateData.coOwnerEmails = ownerHasFamilyPlan ? requestedEmails : [];
     }
+
+    if (name !== undefined) updateData.name = String(name).trim();
+    if (species !== undefined) updateData.species = species as Species;
+    if (breed !== undefined) updateData.breed = String(breed).trim() || 'Mestizo';
+    if (age !== undefined) updateData.age = age === '' || age === null ? null : Number(age);
+    if (size !== undefined) updateData.size = size as PetSize;
+    if (color !== undefined) updateData.color = String(color).trim() || 'No especificado';
+    if (collarDetails !== undefined) updateData.collarDetails = collarDetails ? String(collarDetails) : null;
+    if (storedImage?.url) {
+      updateData.photoUrl = storedImage.url;
+    } else if (photoUrl !== undefined && String(photoUrl).trim()) {
+      updateData.photoUrl = String(photoUrl).trim();
+    }
+    if (homeAddress !== undefined && String(homeAddress).trim()) {
+      updateData.homeAddress = String(homeAddress).trim();
+    }
+    if (description !== undefined) updateData.description = description ? String(description) : null;
+    if (rewardAmount !== undefined) {
+      updateData.rewardAmount = rewardAmount === '' || rewardAmount === null ? null : Number(rewardAmount);
+    }
+    if (Array.isArray(vaccines)) updateData.vaccines = vaccines;
+    if (allergies !== undefined) updateData.allergies = allergies ? String(allergies) : null;
+    if (sterilized !== undefined) updateData.sterilized = Boolean(sterilized);
+    if (medicalNotes !== undefined) updateData.medicalNotes = medicalNotes ? String(medicalNotes) : null;
 
     const updatedRow = await prisma.pet.update({
       where: { id: petId },
-      data: {
-        name: name !== undefined ? String(name).trim() : petRow.name,
-        species: species !== undefined ? (species as Species) : petRow.species,
-        breed: breed !== undefined ? (String(breed).trim() || 'Mestizo') : petRow.breed,
-        age: age !== undefined ? (age === '' || age === null ? null : Number(age)) : petRow.age,
-        size: size !== undefined ? (size as PetSize) : petRow.size,
-        color: color !== undefined ? (String(color).trim() || 'No especificado') : petRow.color,
-        microchipNumber: nextChip,
-        collarDetails: collarDetails !== undefined ? (collarDetails ? String(collarDetails) : null) : petRow.collarDetails,
-        photoUrl: photoUrl !== undefined && String(photoUrl).trim() ? String(photoUrl).trim() : petRow.photoUrl,
-        homeLatitude: nextLat,
-        homeLongitude: nextLng,
-        homeAddress: homeAddress !== undefined && String(homeAddress).trim() ? String(homeAddress).trim() : petRow.homeAddress,
-        description: description !== undefined ? (description ? String(description) : null) : petRow.description,
-        rewardAmount:
-          rewardAmount !== undefined
-            ? rewardAmount === '' || rewardAmount === null
-              ? null
-              : Number(rewardAmount)
-            : petRow.rewardAmount,
-        vaccines: Array.isArray(vaccines) ? vaccines : petRow.vaccines,
-        allergies: allergies !== undefined ? (allergies ? String(allergies) : null) : petRow.allergies,
-        sterilized: sterilized !== undefined ? Boolean(sterilized) : petRow.sterilized,
-        medicalNotes: medicalNotes !== undefined ? (medicalNotes ? String(medicalNotes) : null) : petRow.medicalNotes,
-        coOwnerEmails: nextCoOwners,
-      },
+      data: updateData,
     });
 
     const mapped = mapPet(updatedRow);
@@ -349,6 +383,9 @@ export async function updatePet(req: AuthenticatedRequest, res: Response) {
       pet: mapped,
     });
   } catch (error) {
+    if (error instanceof ImageValidationError) {
+      return res.status(error.statusCode).json({ code: error.code, error: error.message });
+    }
     console.error('updatePet error:', error);
     return res.status(500).json({ code: 'INTERNAL_ERROR', error: 'Error al actualizar los datos de la mascota.' });
   }
@@ -361,7 +398,15 @@ export async function toggleLostStatus(req: AuthenticatedRequest, res: Response)
     const petId = String(req.params.petId);
     const petRow = await prisma.pet.findUnique({
       where: { id: petId },
-      include: { owner: { select: { subscriptionTier: true, role: true } } },
+      select: {
+        id: true,
+        ownerId: true,
+        coOwnerEmails: true,
+        isLost: true,
+        homeLatitude: true,
+        homeLongitude: true,
+        owner: { select: { subscriptionTier: true, role: true } },
+      },
     });
 
     if (!petRow) {
@@ -427,22 +472,27 @@ export async function toggleLostStatus(req: AuthenticatedRequest, res: Response)
       });
 
       const pushReachMeters = ownerPaid ? Math.max(5000, radiusData.radiusMeters) : radiusData.radiusMeters + 2000;
-      const householdIds = await resolveHouseholdUserIds(pet.ownerId, pet.coOwnerEmails);
 
-      void sendPushByProximity(
-        pet.homeLatitude,
-        pet.homeLongitude,
-        pushReachMeters,
-        {
-          title: `🚨 ¡${pet.name} se extravió cerca de ti!`,
-          body: `${pet.breed} visto por última vez en ${pet.homeAddress}. Revisa el mapa en vivo.`,
-          url: `/p/${pet.id}`,
-          tag: `lost-${pet.id}`,
-          urgent: true,
-          type: 'lost_pet',
-        },
-        householdIds
-      );
+      // Resolve household IDs and dispatch Web Push without blocking the HTTP response
+      void (async () => {
+        const householdIds = await resolveHouseholdUserIds(pet.ownerId, pet.coOwnerEmails);
+        await sendPushByProximity(
+          pet.homeLatitude,
+          pet.homeLongitude,
+          pushReachMeters,
+          {
+            title: `🚨 ¡${pet.name} se extravió cerca de ti!`,
+            body: `${pet.breed} visto por última vez en ${pet.homeAddress}. Revisa el mapa en vivo.`,
+            url: `/p/${pet.id}`,
+            tag: `lost-${pet.id}`,
+            urgent: true,
+            type: 'lost_pet',
+          },
+          householdIds
+        );
+      })().catch((err) => {
+        console.warn('⚠️ [LostStatus] Error enviando push de extravío:', err);
+      });
 
       return res.json({
         message: `¡Alerta de búsqueda activada para ${pet.name}! El Radio Hogar verde se desactivó y se emitió la onda de búsqueda.`,
@@ -521,7 +571,11 @@ export async function getPublicPetProfile(req: Request, res: Response) {
     const petId = String(req.params.petId);
     const petRow = await prisma.pet.findUnique({
       where: { id: petId },
-      include: { owner: true },
+      include: {
+        owner: {
+          select: { name: true, phone: true },
+        },
+      },
     });
 
     if (!petRow) {
@@ -562,7 +616,11 @@ export async function getPetPrintablePass(req: AuthenticatedRequest, res: Respon
     const petId = String(req.params.petId);
     const petRow = await prisma.pet.findUnique({
       where: { id: petId },
-      include: { owner: true },
+      include: {
+        owner: {
+          select: { name: true, phone: true, subscriptionTier: true, role: true },
+        },
+      },
     });
 
     if (!petRow) {
@@ -629,20 +687,23 @@ export async function purchasePetPlate(req: AuthenticatedRequest, res: Response)
     const { variant, shippingAddress } = req.body || {};
     const isPhysical = variant === 'physical';
 
-    const petRow = await prisma.pet.findUnique({ where: { id: petId } });
+    if (isPhysical && (!shippingAddress || String(shippingAddress).trim().length < 5)) {
+      return res.status(400).json({
+        code: 'SHIPPING_ADDRESS_REQUIRED',
+        error: 'Ingresa la dirección de envío completa para despachar tu placa metálica grabada.',
+      });
+    }
+
+    const petRow = await prisma.pet.findUnique({
+      where: { id: petId },
+      select: { id: true, ownerId: true, coOwnerEmails: true },
+    });
     if (!petRow) {
       return res.status(404).json({ code: 'NOT_FOUND', error: 'Mascota no encontrada.' });
     }
 
     if (!hasPetAccess(petRow, req.user)) {
       return res.status(403).json({ code: 'FORBIDDEN', error: 'No tienes permisos sobre esta mascota.' });
-    }
-
-    if (isPhysical && (!shippingAddress || String(shippingAddress).trim().length < 5)) {
-      return res.status(400).json({
-        code: 'SHIPPING_ADDRESS_REQUIRED',
-        error: 'Ingresa la dirección de envío completa para despachar tu placa metálica grabada.',
-      });
     }
 
     const priceClp = isPhysical ? 7990 : 4500;
@@ -685,7 +746,13 @@ export async function confirmQrDownload(req: AuthenticatedRequest, res: Response
     const petId = String(req.params.petId);
     const petRow = await prisma.pet.findUnique({
       where: { id: petId },
-      include: { owner: { select: { subscriptionTier: true, role: true } } },
+      select: {
+        id: true,
+        ownerId: true,
+        coOwnerEmails: true,
+        hasPurchasedPlate: true,
+        owner: { select: { subscriptionTier: true, role: true } },
+      },
     });
 
     if (!petRow) {
@@ -739,7 +806,18 @@ export async function toggleHomeRadio(req: AuthenticatedRequest, res: Response) 
     const petId = String(req.params.petId);
     const petRow = await prisma.pet.findUnique({
       where: { id: petId },
-      include: { owner: { select: { subscriptionTier: true, role: true } } },
+      select: {
+        id: true,
+        ownerId: true,
+        coOwnerEmails: true,
+        hasPurchasedPlate: true,
+        hasDownloadedQr: true,
+        isLost: true,
+        homeLatitude: true,
+        homeLongitude: true,
+        homeRadioActive: true,
+        owner: { select: { subscriptionTier: true, role: true } },
+      },
     });
 
     if (!petRow) {
@@ -817,7 +895,13 @@ export async function activateRedAlert72h(req: AuthenticatedRequest, res: Respon
     const petId = String(req.params.petId);
     const petRow = await prisma.pet.findUnique({
       where: { id: petId },
-      include: { owner: { select: { subscriptionTier: true, role: true } } },
+      select: {
+        id: true,
+        ownerId: true,
+        coOwnerEmails: true,
+        lostSince: true,
+        owner: { select: { subscriptionTier: true, role: true } },
+      },
     });
 
     if (!petRow) {
@@ -871,21 +955,26 @@ export async function activateRedAlert72h(req: AuthenticatedRequest, res: Respon
       },
     });
 
-    const householdIds = await resolveHouseholdUserIds(pet.ownerId, pet.coOwnerEmails);
-    void sendPushByProximity(
-      pet.lastSeenLatitude ?? pet.homeLatitude,
-      pet.lastSeenLongitude ?? pet.homeLongitude,
-      5000,
-      {
-        title: `🔥 ALERTA ROJA 72H en tu barrio: ${pet.name}`,
-        body: `${pet.breed} extraviado cerca de ${pet.homeAddress}. Toca para ayudar a su familia.`,
-        url: `/p/${pet.id}`,
-        tag: `red-alert-${pet.id}`,
-        urgent: true,
-        type: 'lost_pet',
-      },
-      householdIds
-    );
+    // Resolve household IDs and dispatch Web Push asynchronously (non-blocking)
+    void (async () => {
+      const householdIds = await resolveHouseholdUserIds(pet.ownerId, pet.coOwnerEmails);
+      await sendPushByProximity(
+        pet.lastSeenLatitude ?? pet.homeLatitude,
+        pet.lastSeenLongitude ?? pet.homeLongitude,
+        5000,
+        {
+          title: `🔥 ALERTA ROJA 72H en tu barrio: ${pet.name}`,
+          body: `${pet.breed} extraviado cerca de ${pet.homeAddress}. Toca para ayudar a su familia.`,
+          url: `/p/${pet.id}`,
+          tag: `red-alert-${pet.id}`,
+          urgent: true,
+          type: 'lost_pet',
+        },
+        householdIds
+      );
+    })().catch((err) => {
+      console.warn('⚠️ [RedAlert72h] Error enviando push de Alerta Roja:', err);
+    });
 
     return res.json({
       message: `🔥 ¡Alerta Roja 72h ($1.990 CLP) activada para ${pet.name}! Pin resaltado y alerta push enviada en 5 km a la redonda.`,
@@ -913,7 +1002,12 @@ export async function unlockPetFlyer(req: AuthenticatedRequest, res: Response) {
     const petId = String(req.params.petId);
     const petRow = await prisma.pet.findUnique({
       where: { id: petId },
-      include: { owner: { select: { subscriptionTier: true, role: true } } },
+      select: {
+        id: true,
+        ownerId: true,
+        coOwnerEmails: true,
+        owner: { select: { subscriptionTier: true, role: true } },
+      },
     });
 
     if (!petRow) {
@@ -975,7 +1069,22 @@ export async function reportPublicQrScanLocation(req: Request, res: Response) {
 
     const petRow = await prisma.pet.findUnique({
       where: { id: petId },
-      include: { owner: true },
+      select: {
+        id: true,
+        ownerId: true,
+        name: true,
+        species: true,
+        breed: true,
+        photoUrl: true,
+        homeLatitude: true,
+        homeLongitude: true,
+        hasPurchasedPlate: true,
+        lostSince: true,
+        coOwnerEmails: true,
+        owner: {
+          select: { phone: true, subscriptionTier: true, role: true },
+        },
+      },
     });
 
     if (!petRow) {
@@ -1045,7 +1154,6 @@ export async function reportPublicQrScanLocation(req: Request, res: Response) {
 
     const updatedPet = mapPet(updatedPetRow);
     const sighting = mapSighting(createdSightingRow);
-    const householdIds = await resolveHouseholdUserIds(petRow.ownerId, petRow.coOwnerEmails);
 
     if (escapedSafePerimeter) {
       emitSocketEvent('pet:home-radio:updated', updatedPet);
@@ -1096,29 +1204,35 @@ export async function reportPublicQrScanLocation(req: Request, res: Response) {
         },
       });
 
-      void sendPushToUsers(householdIds, {
-        title: `🚨 ¡${petRow.name} salió del Radio Hogar!`,
-        body: `Escanearon su QR a ${formattedDistance} de casa. Se apagó el Radio Hogar y pasó automáticamente a Mascota Perdida.`,
-        url: '/',
-        tag: `escape-${petRow.id}`,
-        urgent: true,
-        type: 'perimeter_escape',
+      void (async () => {
+        const householdIds = await resolveHouseholdUserIds(petRow.ownerId, petRow.coOwnerEmails);
+        await Promise.all([
+          sendPushToUsers(householdIds, {
+            title: `🚨 ¡${petRow.name} salió del Radio Hogar!`,
+            body: `Escanearon su QR a ${formattedDistance} de casa. Se apagó el Radio Hogar y pasó automáticamente a Mascota Perdida.`,
+            url: '/',
+            tag: `escape-${petRow.id}`,
+            urgent: true,
+            type: 'perimeter_escape',
+          }),
+          sendPushByProximity(
+            latNum,
+            lngNum,
+            ownerPaid ? 5000 : 2000,
+            {
+              title: `🐾 Mascota con placa fuera de su hogar (${formattedDistance})`,
+              body: `${petRow.name} (${petRow.breed}) fue detectado en ${scanAddress}.`,
+              url: '/',
+              tag: `escape-near-${petRow.id}`,
+              urgent: true,
+              type: 'perimeter_escape',
+            },
+            householdIds
+          ),
+        ]);
+      })().catch((err) => {
+        console.warn('⚠️ [QrScan] Error enviando push de fuga perimetral:', err);
       });
-
-      void sendPushByProximity(
-        latNum,
-        lngNum,
-        ownerPaid ? 5000 : 2000,
-        {
-          title: `🐾 Mascota con placa fuera de su hogar (${formattedDistance})`,
-          body: `${petRow.name} (${petRow.breed}) fue detectado en ${scanAddress}.`,
-          url: '/',
-          tag: `escape-near-${petRow.id}`,
-          urgent: true,
-          type: 'perimeter_escape',
-        },
-        householdIds
-      );
     } else {
       broadcastRadarWave({
         type: 'sighting',
@@ -1130,13 +1244,18 @@ export async function reportPublicQrScanLocation(req: Request, res: Response) {
         data: sighting,
       });
 
-      void sendPushToUsers(householdIds, {
-        title: `📍 Escanearon la placa QR de ${petRow.name}`,
-        body: `Ubicación detectada a ${formattedDistance} de tu hogar (${scanAddress}).`,
-        url: '/',
-        tag: `scan-${petRow.id}`,
-        urgent: false,
-        type: 'sighting',
+      void (async () => {
+        const householdIds = await resolveHouseholdUserIds(petRow.ownerId, petRow.coOwnerEmails);
+        await sendPushToUsers(householdIds, {
+          title: `📍 Escanearon la placa QR de ${petRow.name}`,
+          body: `Ubicación detectada a ${formattedDistance} de tu hogar (${scanAddress}).`,
+          url: '/',
+          tag: `scan-${petRow.id}`,
+          urgent: false,
+          type: 'sighting',
+        });
+      })().catch((err) => {
+        console.warn('⚠️ [QrScan] Error enviando push de escaneo:', err);
       });
     }
 

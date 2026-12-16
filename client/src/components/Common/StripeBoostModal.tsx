@@ -19,7 +19,7 @@ import {
   NotificationsActive as PushIcon,
   Radar as RadarIcon,
 } from '@mui/icons-material';
-import { api } from '../../services/api';
+import { api, getApiErrorMessage } from '../../services/api';
 import { Pet } from '../../types';
 import { PaymentCheckoutTarget } from '../Payments/PaymentGatewayDialog';
 
@@ -27,7 +27,7 @@ interface StripeBoostModalProps {
   open: boolean;
   onClose: () => void;
   pet: Pet | null;
-  onBoostActivated?: () => void;
+  onBoostActivated?: (updatedPet?: Pet) => void;
   onOpenPaymentCheckout?: (target: PaymentCheckoutTarget) => void;
 }
 
@@ -66,10 +66,10 @@ export const StripeBoostModal: React.FC<StripeBoostModalProps> = ({
         res.data?.message ||
           `🔥 ¡Alerta Roja 72h activada para ${pet.name}! Pin destacado y Push masivo enviado.`
       );
-      onBoostActivated?.();
-    } catch (err: any) {
+      onBoostActivated?.(res.data?.pet);
+    } catch (err: unknown) {
       setErrorMsg(
-        err.response?.data?.error || 'No se pudo activar el pase Alerta Roja 72h. Intenta nuevamente.'
+        getApiErrorMessage(err, 'No se pudo activar el pase Alerta Roja 72h. Intenta nuevamente.')
       );
     } finally {
       setLoading(false);

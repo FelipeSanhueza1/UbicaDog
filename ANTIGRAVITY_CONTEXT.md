@@ -41,19 +41,19 @@ UbicaDog/
 ├── server/                   # Backend API + WebSockets (Node.js >=20 + Express + TypeScript + Prisma)
 │   ├── prisma/schema.prisma  # Esquema oficial PostgreSQL (Supabase / Docker)
 │   └── src/
-│       ├── start.ts          # Bootloader de producción (valida DATABASE_URL y ejecuta prisma db push)
-│       ├── index.ts          # Servidor Express + Socket.IO + rutas REST
+│       ├── start.ts          # Bootloader de producción (valida DATABASE_URL y omite prisma db push si schema.prisma no cambió)
+│       ├── index.ts          # Servidor Express + Socket.IO + compresión gzip + /api/ping + rutas REST
 │       ├── controllers/      # Validación HTTP: auth, pet, sighting, payment, subscription, notification, admin
-│       ├── services/         # Lógica pura: geoService (Haversine), paymentService (MP + Flow), pushService, seed
-│       ├── middleware/       # Autenticación JWT, verificación de roles (RBAC) y seguridad
+│       ├── services/         # Lógica pura: geoService (Haversine), paymentService (MP + Flow), pushService, storageService (Supabase Storage + fallback), seed
+│       ├── middleware/       # Autenticación JWT con caché TTL + 503 resiliente, compresión gzip, verificación de roles (RBAC)
 │       └── tests/            # Tests unitarios backend (Vitest)
 └── mobile/                   # App Móvil base (React Native + Expo SDK 58 + TypeScript)
 ```
 
 ### Stack Detallado
-- **Frontend Web (`client/`)**: React `18.3`, TypeScript `5.7`, Vite `6`, Material UI (`@mui/material` `v6.4` + `@emotion`), `leaflet` `1.9.4` + `react-leaflet` `4.2`, `socket.io-client` `4.8`, `axios` `1.7`, HTML5 Canvas (generador de afiches PNG y compresión de fotos de cámara).
-- **Backend (`server/`)**: Node.js `>=20`, Express `4.21`, TypeScript `5.7`, Prisma ORM `6.19`, PostgreSQL (`17.x` en Supabase / `15.3` en Docker local), `socket.io` `4.8`, `web-push` `4.0` (VAPID), `bcryptjs`, `jsonwebtoken`, `crypto` nativo (`HMAC-SHA256`), `stripe` (legado/internacional).
-- **Testing y Verificación**: Vitest `4.1` + `@testing-library/react` (**32 tests unitarios pasando**: 26 en backend + 6 en frontend) + chequeo estático TypeScript en `server`, `client` y `mobile`.
+- **Frontend Web (`client/`)**: React `18.3`, TypeScript `5.7`, Vite `6`, Material UI (`@mui/material` `v6.4` + `@emotion`), `leaflet` `1.9.4` + `react-leaflet` `4.2`, `socket.io-client` `4.8`, `axios` `1.7`, HTML5 Canvas (generador de afiches PNG y compresión adaptativa de fotos de cámara).
+- **Backend (`server/`)**: Node.js `>=20`, Express `4.21`, TypeScript `5.7`, Prisma ORM `6.19`, PostgreSQL (`17.x` en Supabase / `15.3` en Docker local), `socket.io` `4.8`, `web-push` `4.0` (VAPID), `bcryptjs`, `jsonwebtoken`, `crypto` nativo (`HMAC-SHA256`), `zlib` nativo (gzip), `stripe` (legado/internacional).
+- **Testing y Verificación**: Vitest `4.1` + `@testing-library/react` (**54 tests unitarios pasando**: 41 en backend + 13 en frontend) + chequeo estático TypeScript en `server`, `client` y `mobile`.
 
 ---
 
@@ -164,6 +164,11 @@ VAPID_PUBLIC_KEY=<OPCIONAL>
 VAPID_PRIVATE_KEY=<OPCIONAL>
 VAPID_SUBJECT=mailto:soporte@ubicadog.com
 
+# Almacenamiento CDN de fotos en Supabase Storage (opcional; si falta, usa fallback inline comprimido)
+SUPABASE_URL=https://<PROJECT_REF>.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=<RESPALDAR_EN_GESTOR_SEGURO>
+SUPABASE_STORAGE_BUCKET=ubicadog-media
+
 # Opcionales adicionales
 RECAPTCHA_SECRET_KEY=<OPCIONAL>
 STRIPE_SECRET_KEY=<OPCIONAL>
@@ -200,6 +205,9 @@ VITE_GOOGLE_MAPS_API_KEY=<OPCIONAL_RESTRINGIDA_POR_DOMINIO>
    - *Solución*: Inyección inmediata vía estado local + Socket.IO (`sighting:new` y `radar:wave`) y eliminación del contador estático en `Navbar.tsx`.
 7. **Seguridad de Super Administrador y limpieza de datos demo**:
    - *Solución*: Se eliminó el botón público `"Personal"`, se limpiaron avistamientos/tiendas de prueba y se protegió `/admin` exclusivamente con control de rol `admin` en JWT y middleware backend.
+8. **Lentitud y errores intermitentes al guardar/actualizar datos (P1.1)**:
+   - *Causa*: `start.ts` ejecutaba `npx prisma db push` en cada despertar en frío de Render; `authMiddleware` consultaba PostgreSQL en cada request sin caché y convertía errores transitorios de BD en `401`; no había compresión gzip ni reintentos/precalentamiento en el cliente; `EditPetDialog` y `ProfilePage` reenviaban fotos Base64 sin cambios y cada mutación disparaba un `GET` completo redundante.
+   - *Solución*: `start.ts` compara el hash SHA-256 de `schema.prisma` contra `SystemConfig` omitiendo `prisma db push` cuando no hay cambios; `authMiddleware` añade caché TTL (30s) con invalidación en mutaciones y devuelve `503 DATABASE_UNAVAILABLE` ante caídas transitorias; se agregó compresión gzip nativa (`compression.ts`), servicio `storageService.ts` listo para **Supabase Storage** con *fallback* automático, consultas Prisma paralelizadas con `select` acotados y envío Push no bloqueante; en frontend se sumó `warmUpBackend()` (`/api/ping`), deduplicación de `GET` simultáneos, reintentos seguros ante `502`/`503`/`504`, compresión adaptativa con tope de peso, omisión de fotos sin cambios y actualizaciones optimistas/inmediatas sin recargas completas.
 
 ---
 
@@ -207,14 +215,11 @@ VITE_GOOGLE_MAPS_API_KEY=<OPCIONAL_RESTRINGIDA_POR_DOMINIO>
 
 Para abordar de forma ordenada en las siguientes sesiones (siempre comenzando en rama `develop`):
 
-1. **P1 — Velocidad y Latencia del Backend al Actualizar/Guardar Información**:
-   - Investigar lentitud y errores intermitentes al guardar o actualizar datos:
-     - Mitigar *cold-starts* del plan gratuito de Render (el servidor entra en suspensión tras 15 min sin tráfico, tardando ~30–50s en la primera petición).
-     - Optimizar subida de imágenes: actualmente las fotos comprimidas viajan como Data URL Base64 en JSON hacia PostgreSQL; migrar el almacenamiento de fotos a **Supabase Storage** (bucket público con CDN) reducirá drásticamente el peso de las consultas de `/api/pets` y `/api/sightings`.
-     - Paralelizar consultas Prisma en controladores críticos y aplicar feedback optimista en la UI.
-2. **P1 — Precisión del GPS en Navegador y Exactitud de Direcciones / Mapa**:
+1. **P1 — Precisión del GPS en Navegador y Exactitud de Direcciones / Mapa** *(Siguiente paso inmediato)*:
    - Corregir lectura inexacta de ubicación GPS en navegadores (ajustar estrategia de `enableHighAccuracy: true`, tiempos de espera, `watchPosition` para refinar precisión cuando el primer fix viene por antena/IP, y mensajes claros de permisos de localización en iOS/Chrome).
    - Evaluar y ejecutar la migración planificada hacia **Google Maps Platform (`Maps JavaScript API` + `Places Autocomplete` + `Geocoding API`)** con restricciones de seguridad por dominio HTTP Referrer en Google Cloud Console para lograr exactitud total en numeración de calles en Chile y el mundo.
+2. **P1 (Configuración Cloud Opcional) — Activar Bucket Público en Supabase Storage**:
+   - El código en `server/src/services/storageService.ts` ya está operativo con *fallback* automático. Cuando desees migrar las fotos nuevas fuera de PostgreSQL, crea el bucket público `ubicadog-media` en Supabase Storage y carga `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` en Render.
 3. **P2 — Activación de Credenciales Reales en Mercado Pago Chile y Flow.cl**:
    - Crear cuentas de comercio con RUT chileno en **Mercado Pago Developers** y **Flow.cl**.
    - Cargar `MP_ACCESS_TOKEN`, `FLOW_API_KEY`, `FLOW_SECRET_KEY` y `FLOW_ENV=sandbox` en Render, probar con tarjetas Sandbox y luego pasar a `production` realizando una compra real de `$990 CLP` para verificar el abono bancario.

@@ -7,6 +7,7 @@ import {
   Grid,
   Alert,
   CircularProgress,
+  LinearProgress,
   Paper,
   Stack,
 } from '@mui/material';
@@ -34,8 +35,9 @@ import { saveOfflinePets, getOfflinePets } from '../services/offlineStorageServi
 
 export const MyPetsPage: React.FC = () => {
   const { user, refreshUser } = useAuth();
-  const [pets, setPets] = useState<Pet[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [pets, setPets] = useState<Pet[]>(() => getOfflinePets());
+  const [loading, setLoading] = useState(() => getOfflinePets().length === 0);
+  const [refreshing, setRefreshing] = useState(false);
   const [registerOpen, setRegisterOpen] = useState(false);
   const [editingPet, setEditingPet] = useState<Pet | null>(null);
   const [flyerPet, setFlyerPet] = useState<Pet | null>(null);
@@ -44,6 +46,7 @@ export const MyPetsPage: React.FC = () => {
   const [isOffline, setIsOffline] = useState<boolean>(!navigator.onLine);
 
   const fetchPets = useCallback(async () => {
+    setRefreshing(true);
     try {
       const res = await api.get('/pets/my-pets');
       const fetchedPets: Pet[] = res.data.pets || [];
@@ -59,8 +62,31 @@ export const MyPetsPage: React.FC = () => {
       }
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
+
+  /**
+   * Immediately updates a pet in local state & offline cache from the mutation response,
+   * eliminating an unnecessary full GET /pets/my-pets round-trip after every save or toggle.
+   */
+  const upsertPetInState = useCallback(
+    (updatedPet?: Pet) => {
+      if (!updatedPet || !updatedPet.id) {
+        void fetchPets();
+        return;
+      }
+      setPets((prev) => {
+        const exists = prev.some((p) => p.id === updatedPet.id);
+        const next = exists
+          ? prev.map((p) => (p.id === updatedPet.id ? { ...p, ...updatedPet } : p))
+          : [updatedPet, ...prev];
+        saveOfflinePets(next);
+        return next;
+      });
+    },
+    [fetchPets]
+  );
 
   const { checkoutBanner, setCheckoutBanner, verifyingOrder } = useVerifyCheckoutReturn({
     refreshUser,
@@ -90,8 +116,17 @@ export const MyPetsPage: React.FC = () => {
 
   // Real-time sync when QR perimeter escape or co-tutor edits happen
   useEffect(() => {
-    const handlePetSync = () => {
-      void fetchPets();
+    const handlePetSync = (incomingPet?: Pet) => {
+      if (incomingPet && incomingPet.id) {
+        setPets((prev) => {
+          if (!prev.some((p) => p.id === incomingPet.id)) return prev;
+          const next = prev.map((p) => (p.id === incomingPet.id ? { ...p, ...incomingPet } : p));
+          saveOfflinePets(next);
+          return next;
+        });
+      } else {
+        void fetchPets();
+      }
     };
     const handleRadarWave = (payload: any) => {
       if (payload?.type === 'perimeter_escape' || payload?.type === 'lost_pet') {
@@ -116,6 +151,11 @@ export const MyPetsPage: React.FC = () => {
 
   return (
     <Container maxWidth="lg" sx={{ py: 4 }}>
+      {/* Soft-loading indicator during background revalidation (keeps cards mounted) */}
+      {refreshing && pets.length > 0 && (
+        <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />
+      )}
+
       {/* Header */}
       <Box display="flex" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={2} mb={3}>
         <Box>
@@ -229,7 +269,7 @@ export const MyPetsPage: React.FC = () => {
             <Grid item xs={12} sm={6} md={4} key={pet.id}>
               <LostPetRadiusCard
                 pet={pet}
-                onStatusToggled={fetchPets}
+                onStatusToggled={upsertPetInState}
                 onBoostClick={(p) => setBoostPet(p)}
                 onEditClick={(p) => setEditingPet(p)}
                 onFlyerClick={(p) => setFlyerPet(p)}
@@ -244,7 +284,7 @@ export const MyPetsPage: React.FC = () => {
       <RegisterPetDialog
         open={registerOpen}
         onClose={() => setRegisterOpen(false)}
-        onPetRegistered={fetchPets}
+        onPetRegistered={upsertPetInState}
       />
 
       {/* Edit Pet Modal */}
@@ -252,7 +292,7 @@ export const MyPetsPage: React.FC = () => {
         open={Boolean(activeEditingPet)}
         pet={activeEditingPet}
         onClose={() => setEditingPet(null)}
-        onPetUpdated={fetchPets}
+        onPetUpdated={upsertPetInState}
       />
 
       {/* Automatic Rescue Flyer / Poster Generator ($990 CLP or Free in Pro) */}
@@ -260,7 +300,7 @@ export const MyPetsPage: React.FC = () => {
         open={Boolean(activeFlyerPet)}
         pet={activeFlyerPet}
         onClose={() => setFlyerPet(null)}
-        onUnlocked={fetchPets}
+        onUnlocked={upsertPetInState}
         onOpenPaymentCheckout={(t) => setCheckoutTarget(t)}
       />
 
@@ -269,7 +309,7 @@ export const MyPetsPage: React.FC = () => {
         open={Boolean(activeBoostPet)}
         onClose={() => setBoostPet(null)}
         pet={activeBoostPet}
-        onBoostActivated={fetchPets}
+        onBoostActivated={upsertPetInState}
         onOpenPaymentCheckout={(t) => setCheckoutTarget(t)}
       />
 

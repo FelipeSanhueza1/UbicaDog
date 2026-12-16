@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { Box } from '@mui/material';
+import { Box, Paper, CircularProgress, Typography, Fade } from '@mui/material';
 import { AppThemeProvider } from './theme/ThemeContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Navbar } from './components/Navbar';
@@ -17,7 +17,7 @@ import { RegisterPage } from './pages/RegisterPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { Sighting, LostRadarPet } from './types';
-import { api } from './services/api';
+import { api, warmUpBackend, subscribeSlowBackendStatus } from './services/api';
 import { socket } from './services/socket';
 import { calculateDistanceKm } from './services/geoService';
 
@@ -44,6 +44,25 @@ function AppContent() {
   const [sightingsList, setSightingsList] = useState<Sighting[]>([]);
   const [lostPetsList, setLostPetsList] = useState<LostRadarPet[]>([]);
   const [detectedCoords, setDetectedCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [backendSlow, setBackendSlow] = useState(false);
+
+  // Proactively wake up the cloud backend on mount and when user returns to the tab after idle
+  useEffect(() => {
+    warmUpBackend();
+    const unsubscribeSlow = subscribeSlowBackendStatus(setBackendSlow);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        warmUpBackend();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      unsubscribeSlow();
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
 
   const activeAnchorCoords =
     detectedCoords ||
@@ -127,6 +146,42 @@ function AppContent() {
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
       <Navbar onOpenQuickReport={() => setQuickReportOpen(true)} activeLostCount={realActiveCount} />
       <ProximityAlertSnackbar />
+
+      {/* Subtle non-blocking cloud wakeup banner if Render Free takes >3.2s */}
+      <Fade in={backendSlow} unmountOnExit>
+        <Box
+          role="status"
+          aria-live="polite"
+          sx={{
+            position: 'fixed',
+            bottom: 16,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 1400,
+            pointerEvents: 'none',
+            maxWidth: 'calc(100vw - 32px)',
+          }}
+        >
+          <Paper
+            elevation={6}
+            sx={{
+              px: 2,
+              py: 1,
+              borderRadius: 99,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 1.2,
+              bgcolor: 'primary.main',
+              color: 'primary.contrastText',
+            }}
+          >
+            <CircularProgress size={16} color="inherit" />
+            <Typography variant="caption" fontWeight={700} noWrap>
+              Conectando con el servidor en la nube...
+            </Typography>
+          </Paper>
+        </Box>
+      </Fade>
 
       <Box component="main" sx={{ flexGrow: 1 }}>
         <Routes>

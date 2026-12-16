@@ -13,6 +13,8 @@ import {
   TextField,
   MenuItem,
   CircularProgress,
+  LinearProgress,
+  Alert,
 } from '@mui/material';
 import {
   AddLocationAlt as ReportIcon,
@@ -20,7 +22,7 @@ import {
   LocationOn as PinIcon,
   AccessTime as TimeIcon,
 } from '@mui/icons-material';
-import { api } from '../services/api';
+import { api, getApiErrorMessage } from '../services/api';
 import { socket } from '../services/socket';
 import { useAuth } from '../context/AuthContext';
 import { calculateDistanceKm } from '../services/geoService';
@@ -44,8 +46,12 @@ export const SightingsPage: React.FC<SightingsPageProps> = ({
     user?.homeLatitude && user?.homeLongitude ? '25' : 'all'
   );
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
   const fetchSightings = useCallback(async () => {
+    setRefreshing(true);
+    setFetchError(null);
     try {
       const res = await api.get('/sightings', {
         params: {
@@ -56,8 +62,10 @@ export const SightingsPage: React.FC<SightingsPageProps> = ({
       setSightings(res.data.sightings || []);
     } catch (err) {
       console.error('Error fetching sightings', err);
+      setFetchError(getApiErrorMessage(err, 'No pudimos cargar los avistamientos en este momento.'));
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [species, collarStatus]);
 
@@ -109,6 +117,10 @@ export const SightingsPage: React.FC<SightingsPageProps> = ({
 
   return (
     <Container maxWidth="lg" sx={{ py: 4 }}>
+      {refreshing && sightings.length > 0 && (
+        <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />
+      )}
+
       {/* Title & Action */}
       <Box display="flex" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={2} mb={3}>
         <Box>
@@ -176,8 +188,22 @@ export const SightingsPage: React.FC<SightingsPageProps> = ({
         )}
       </Box>
 
+      {fetchError && (
+        <Alert
+          severity="error"
+          sx={{ mb: 3, borderRadius: 2 }}
+          action={
+            <Button color="inherit" size="small" onClick={() => void fetchSightings()} sx={{ fontWeight: 700 }}>
+              Reintentar carga
+            </Button>
+          }
+        >
+          {fetchError}
+        </Alert>
+      )}
+
       {/* Grid */}
-      {loading ? (
+      {loading && sightings.length === 0 ? (
         <Box display="flex" justifyContent="center" py={8}>
           <CircularProgress />
         </Box>

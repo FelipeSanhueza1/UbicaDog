@@ -1,5 +1,5 @@
 import { Response } from 'express';
-import { AuthenticatedRequest } from '../middleware/auth.js';
+import { AuthenticatedRequest, primeAuthUserCache } from '../middleware/auth.js';
 import { prisma } from '../services/prisma.js';
 import { mapSubscription, mapUser, sanitizeUser } from '../services/dbMappers.js';
 import { SubscriptionTier } from '../types/index.js';
@@ -168,10 +168,13 @@ export async function subscribeToPlan(req: AuthenticatedRequest, res: Response) 
       }),
     ]);
 
+    const mappedUser = mapUser(updatedUserRow);
+    primeAuthUserCache(mappedUser);
+
     return res.json({
       message: `¡Suscripción actualizada exitosamente a ${plan?.name}!`,
       subscription: mapSubscription(createdSubRow),
-      user: sanitizeUser(mapUser(updatedUserRow)),
+      user: sanitizeUser(mappedUser),
     });
   } catch (error) {
     console.error('subscribeToPlan error:', error);
