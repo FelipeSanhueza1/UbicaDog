@@ -7,6 +7,7 @@ import { broadcastRadarWave, emitSocketEvent } from './socketService.js';
 import { sendPushByProximity } from './pushService.js';
 import { invalidateAuthUserCache } from '../middleware/auth.js';
 import { SubscriptionTier } from '../types/index.js';
+import { recordSecurityEvent } from './auditService.js';
 
 export type PaymentProviderId = 'mercadopago' | 'flow';
 
@@ -591,6 +592,25 @@ export async function fulfillPaymentOrder(orderId: string, externalId?: string) 
   }
 
   const now = new Date();
+
+  // Atomic conditional transition (pending -> paid) to prevent race conditions under parallel webhooks
+  if (typeof (prisma.paymentOrder as any).updateMany === 'function') {
+    const claim = await prisma.paymentOrder.updateMany({
+      where: {
+        id: orderId,
+        status: { not: 'paid' },
+      },
+      data: {
+        status: 'paid',
+        paidAt: now,
+        ...(externalId ? { externalId } : {}),
+      },
+    });
+    if (claim.count === 0) {
+      return (await prisma.paymentOrder.findUnique({ where: { id: orderId } })) || existing;
+    }
+  }
+
   const updatedOrder = await prisma.paymentOrder.update({
     where: { id: orderId },
     data: {
@@ -598,6 +618,13 @@ export async function fulfillPaymentOrder(orderId: string, externalId?: string) 
       paidAt: now,
       ...(externalId ? { externalId } : {}),
     },
+  });
+
+  recordSecurityEvent({
+    event: 'PAYMENT_FULFILLED',
+    severity: 'info',
+    actorId: updatedOrder.userId,
+    detail: `Orden ${updatedOrder.id} (${updatedOrder.productType} - $${updatedOrder.amountClp} CLP) acreditada vía ${updatedOrder.provider}.`,
   });
 
   if (updatedOrder.productType === 'subscription' && updatedOrder.tier) {

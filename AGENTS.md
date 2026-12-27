@@ -2,6 +2,8 @@
 
 Este archivo define las reglas obligatorias de desarrollo, calidad de software y flujo de trabajo para cualquier agente de IA o desarrollador que opere sobre el repositorio **UbicaDog**, siguiendo los estándares de `skills-main`.
 
+> **Antes de modificar código**: Consulta los contratos vigentes en [`ANTIGRAVITY_CONTEXT.md`](ANTIGRAVITY_CONTEXT.md) y en [`docs/`](docs/) (`PRD.md`, `DESIGN_SYSTEM.md`, `ARCHITECTURE.md`, `DATABASE.md`, `SECURITY.md`, `CODE_STYLE.md`, `TESTING.md` y `RECURSOS_Y_AUDITORIA_SEGURIDAD.md`). Si una solicitud contradice esos contratos, adviértelo antes de cambiar código.
+
 ---
 
 ## 1. Reglas Generales y Filosofía de Ingeniería (Anti-Vibecoding)

@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { CorsOptions } from 'cors';
+import { recordSecurityEvent } from '../services/auditService.js';
 
 /**
  * Baseline HTTP Security Headers Middleware (Helmet-equivalent zero-dependency layer).
@@ -151,6 +152,14 @@ export function createRateLimiter(options: RateLimiterOptions) {
     res.setHeader('X-RateLimit-Remaining', String(remaining));
 
     if (bucket.count > maxRequests) {
+      if (bucket.count === maxRequests + 1) {
+        recordSecurityEvent({
+          event: 'RATE_LIMIT_TRIGGERED',
+          severity: 'warn',
+          ip: clientIp,
+          detail: `Límite excedido en bucket "${keyPrefix}" (${maxRequests} req / ${Math.round(windowMs / 1000)}s).`,
+        });
+      }
       res.setHeader('Retry-After', String(retryAfterSec));
       return res.status(429).json({
         code: 'RATE_LIMIT_EXCEEDED',

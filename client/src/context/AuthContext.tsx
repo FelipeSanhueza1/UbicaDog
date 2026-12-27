@@ -34,7 +34,7 @@ interface AuthContextType {
   loading: boolean;
   login: (email: string, password: string, recaptchaToken?: string) => Promise<User>;
   employeeLogin: (email: string, password: string) => Promise<void>;
-  googleLogin: (email: string, name?: string, avatarUrl?: string) => Promise<void>;
+  googleLogin: (idToken: string) => Promise<void>;
   register: (
     name: string,
     email: string,
@@ -53,6 +53,7 @@ interface AuthContextType {
     currentPassword?: string;
     newPassword?: string;
   }) => Promise<User>;
+  deleteAccount: (payload: { currentPassword?: string; confirmText?: string }) => Promise<void>;
   logout: () => void;
   refreshUser: () => Promise<void>;
 }
@@ -132,8 +133,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     persistSession(res.data.token, res.data.user);
   };
 
-  const googleLogin = async (email: string, name?: string, avatarUrl?: string) => {
-    const res = await api.post('/auth/google', { email, name, avatarUrl });
+  const googleLogin = async (idToken: string) => {
+    const res = await api.post('/auth/google', { idToken });
     persistSession(res.data.token, res.data.user);
   };
 
@@ -168,6 +169,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return res.data.user;
   };
 
+  const deleteAccount = async (payload: {
+    currentPassword?: string;
+    confirmText?: string;
+  }): Promise<void> => {
+    await api.delete('/auth/account', { data: payload });
+    clearSession();
+  };
+
   const logout = () => {
     clearSession();
   };
@@ -182,6 +191,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         googleLogin,
         register,
         updateProfile,
+        deleteAccount,
         logout,
         refreshUser,
       }}

@@ -74,8 +74,53 @@ export function getStorageConfigStatus(env: NodeJS.ProcessEnv = process.env): St
 }
 
 /**
+ * Inspects binary magic bytes (file signature) to prevent disguised scripts/polyglots
+ * ("web shell disguised as photo" — OWASP unrestricted file upload mitigation).
+ */
+export function detectImageMagicBytes(
+  buffer: Buffer
+): 'image/jpeg' | 'image/png' | 'image/webp' | null {
+  // JPEG: FF D8 FF
+  if (
+    buffer.byteLength >= 3 &&
+    buffer[0] === 0xff &&
+    buffer[1] === 0xd8 &&
+    buffer[2] === 0xff
+  ) {
+    return 'image/jpeg';
+  }
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buffer.byteLength >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+
+  // WebP: "RIFF" [4-byte length] "WEBP"
+  if (
+    buffer.byteLength >= 12 &&
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+
+  return null;
+}
+
+/**
  * Validates and decodes an image Data URL (`data:image/jpeg;base64,...`).
- * Blocks non-raster formats (such as SVG) and payloads exceeding MAX_IMAGE_BYTES.
+ * Blocks non-raster formats (such as SVG), disguised script/web-shell payloads,
+ * and payloads exceeding MAX_IMAGE_BYTES.
  */
 export function parseImageDataUrl(dataUrl: string): ParsedImageDataUrl {
   const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUrl.trim());
@@ -115,10 +160,19 @@ export function parseImageDataUrl(dataUrl: string): ParsedImageDataUrl {
     );
   }
 
-  const extension: 'jpg' | 'png' | 'webp' =
-    mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
+  const detectedMagicMime = detectImageMagicBytes(buffer);
+  if (!detectedMagicMime) {
+    throw new ImageValidationError(
+      'INVALID_IMAGE_FORMAT',
+      'El contenido binario del archivo no corresponde a una imagen válida (JPG, PNG o WebP).'
+    );
+  }
 
-  return { mimeType, extension, buffer };
+  const effectiveMime = detectedMagicMime;
+  const extension: 'jpg' | 'png' | 'webp' =
+    effectiveMime === 'image/png' ? 'png' : effectiveMime === 'image/webp' ? 'webp' : 'jpg';
+
+  return { mimeType: effectiveMime, extension, buffer };
 }
 
 function sanitizeSegment(raw?: string): string {

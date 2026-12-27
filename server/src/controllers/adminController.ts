@@ -10,6 +10,7 @@ import { getStorageConfigStatus } from '../services/storageService.js';
 import { getPaymentProvidersStatus } from '../services/paymentService.js';
 import { getEmailServiceStatus } from '../services/emailService.js';
 import { getVapidPublicKey } from '../services/pushService.js';
+import { getRecentSecurityEvents, recordSecurityEvent } from '../services/auditService.js';
 
 export async function getLaunchReadiness(req: AuthenticatedRequest, res: Response) {
   try {
@@ -34,11 +35,13 @@ export async function getLaunchReadiness(req: AuthenticatedRequest, res: Respons
           customJwtSecret: jwtConfigured,
           corsStrict: process.env.CORS_STRICT === 'true',
           recaptchaEnabled: Boolean(process.env.RECAPTCHA_SECRET_KEY),
+          googleOAuthClientConfigured: Boolean(process.env.GOOGLE_CLIENT_ID),
         },
         mediaStorage: storage,
         emailService: email,
         webPush: { vapidReady: Boolean(vapidPublicKey) },
         paymentGateways: payments,
+        recentSecurityEvents: getRecentSecurityEvents(25),
         checkedAt: new Date().toISOString(),
       },
     });

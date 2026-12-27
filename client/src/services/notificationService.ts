@@ -34,13 +34,25 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return outputArray;
 }
 
-export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+export async function registerServiceWorker(options?: {
+  forceInDev?: boolean;
+}): Promise<ServiceWorkerRegistration | null> {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
     return null;
   }
 
+  const isDev = Boolean(
+    (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV
+  );
+  if (isDev && !options?.forceInDev) {
+    return null;
+  }
+
   try {
-    const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    const registration = await navigator.serviceWorker.register('/sw.js', {
+      scope: '/',
+      updateViaCache: 'none',
+    });
     return registration;
   } catch (err) {
     console.warn('No se pudo registrar el Service Worker:', err);
@@ -80,7 +92,7 @@ export async function subscribeToWebPush(coords?: {
   }
 
   try {
-    await registerServiceWorker();
+    await registerServiceWorker({ forceInDev: true });
     const registration = await navigator.serviceWorker.ready;
 
     let subscription = await registration.pushManager.getSubscription();

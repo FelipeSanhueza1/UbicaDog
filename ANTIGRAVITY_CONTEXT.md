@@ -53,7 +53,7 @@ UbicaDog/
 ### Stack Detallado
 - **Frontend Web (`client/`)**: React `18.3`, TypeScript `5.7`, Vite `6`, Material UI (`@mui/material` `v6.4` + `@emotion`), `leaflet` `1.9.4` + `react-leaflet` `4.2`, `socket.io-client` `4.8`, `axios` `1.7`, HTML5 Canvas (generador de afiches PNG y compresión adaptativa de fotos de cámara).
 - **Backend (`server/`)**: Node.js `>=20`, Express `4.21`, TypeScript `5.7`, Prisma ORM `6.19`, PostgreSQL (`17.x` en Supabase / `15.3` en Docker local), `socket.io` `4.8`, `web-push` `4.0` (VAPID), `bcryptjs`, `jsonwebtoken`, `crypto` nativo (`HMAC-SHA256`), `zlib` nativo (gzip), `stripe` (legado/internacional).
-- **Testing y Verificación**: Vitest `4.1` + `@testing-library/react` (**64 tests unitarios pasando**: 48 en backend + 16 en frontend) + chequeo estático TypeScript en `server`, `client` y `mobile`.
+- **Testing y Verificación**: Vitest `4.1` + `@testing-library/react` (**74 tests unitarios pasando**: 53 en backend + 21 en frontend) + chequeo estático TypeScript en `server`, `client` y `mobile`.
 
 ---
 
@@ -224,19 +224,22 @@ VITE_GOOGLE_MAPS_API_KEY=<OPCIONAL_RESTRINGIDA_POR_HTTP_REFERRER>
    - *Solución*: `getUserCoordinates` en `geoService.ts` usa `watchPosition` progresivo (`maximumAge: 0, enableHighAccuracy: true`) refinando hasta `<= 25m`, halo de precisión en `UbicaMap.tsx`, avisos claros de señal (`±Xm`) e instrucciones iOS/Android, normalización de abreviaturas de calles chilenas (`Av.`, `Pje.`, `Gral.`) e integración automática con **Google Maps Platform** (`Places Autocomplete` + `SessionToken` para ahorro de 75% en facturación + `Geocoder` exacto a techo) al configurar `VITE_GOOGLE_MAPS_API_KEY`.
 10. **Preparación Técnica P2/P3 (Seguridad Base, Correos de Fuga, Docker Todo-en-Uno Hostinger/AWS y Stores Móviles)**:
    - *Implementado*: Cabeceras HTTP de seguridad, CORS estricto opcional y *rate-limiting* contra fuerza bruta/spam QR (`server/src/middleware/security.ts`); soporte **Resend** + **SendGrid** y correo urgente de fuga perimetral a todos los tutores del Plan Manada (`emailService.ts`); diagnóstico `GET /api/admin/readiness`; `Dockerfile` + `docker-compose.prod.yml` + `.env.production.example` para correr todo el monorepo unificado en **Hostinger KVM VPS** o **AWS**; y `mobile/eas.json` + permisos oficiales en `mobile/app.json` listos para **Apple App Store** y **Google Play Store**.
+11. **Auditoría de 42 Controles de Seguridad, Arquitectura Documental `docs/` y Redirección Inteligente a Tiendas Móviles**:
+   - *Seguridad endurecida*: Verificación obligatoria de `idToken` firmado por Google OAuth en `POST /api/auth/google` (`authController.ts`); bloqueo de activación gratuita de planes pagados en `POST /api/subscriptions/subscribe` (`subscriptionController.ts`); inspección binaria de *magic bytes* (`JPG/PNG/WebP`) contra *web shells* disfrazadas en `storageService.ts`; protección atómica `updateMany` contra condiciones de carrera en `fulfillPaymentOrder` (`paymentService.ts`); eliminación de cuenta in-app (`DELETE /api/auth/account` + `ProfilePage.tsx`) exigida por Apple/Google y Ley 21.719; y auditoría estructurada con email enmascarado en `auditService.ts`.
+   - *Documentación Anti-Vibecoding y Lista Viva de Recursos*: Creados `docs/PRD.md`, `docs/DESIGN_SYSTEM.md`, `docs/ARCHITECTURE.md`, `docs/DATABASE.md`, `docs/SECURITY.md`, `docs/CODE_STYLE.md`, `docs/TESTING.md` y `docs/RECURSOS_Y_AUDITORIA_SEGURIDAD.md`.
+   - *Instalación Móvil Intuitiva*: `Navbar.tsx` + `appInstall.ts` + `InstallAppDialog.tsx` redirigen directo a **Google Play** (Android) y **App Store** (iOS) al definir `VITE_GOOGLE_PLAY_URL` / `VITE_APPLE_APP_STORE_URL`, o muestran instalación nativa en 1 toque / guía visual con detección de navegadores internos de Instagram y WhatsApp, junto con íconos PNG oficiales (`180px`, `192px`, `512px`, `maskable`) listos para **PWABuilder / TWA** y **iOS**.
 
 ---
 
 ## 7. Próximos Pasos Operativos y de Lanzamiento (Checklist de Salida a Producción)
 
-Con toda la ingeniería de código de **P1** y **P2** ya implementada y probada en la rama `develop`, quedan las activaciones operativas y el endurecimiento adicional a medida:
+Con toda la ingeniería de código, auditoría de seguridad y preparación móvil probada en la rama `develop`:
 
-1. **Revisión e Integración de la Lista Personalizada de Seguridad y Vulnerabilidades del Fundador**:
-   - Recibir la lista de vectores/controles de seguridad que el fundador está preparando e implementarla sobre `server/src/middleware/security.ts` y los controladores.
-2. **Elección de Infraestructura Definitiva y Carga de Llaves Reales**:
-   - Elegir entre mantener stack separado o migrar todo el monorepo a **Hostinger VPS KVM** (usando `docker-compose.prod.yml` ya listo) o **AWS Lightsail**.
-   - Rotar contraseña de PostgreSQL, definir `JWT_SECRET` nuevo de 64 hex, y activar `CORS_STRICT=true`.
-   - Cargar `VITE_GOOGLE_MAPS_API_KEY` (restringida por dominio HTTP Referrer), `MP_ACCESS_TOKEN` / `FLOW_API_KEY` + `FLOW_SECRET_KEY` (probar en Sandbox y hacer compra real de `$990 CLP`), y `RESEND_API_KEY` con dominio verificado.
-3. **Dogfooding en Calle (4G/5G) y Publicación en Google Play / Apple App Store**:
-   - Probar en terreno con 3 a 5 usuarios reales (registro, Placa QR, Radio Hogar Verde 150 m y escaneo fuera del perímetro).
-   - Compilar y enviar binarios móviles con **Expo EAS** (`eas build --platform all --profile production` usando `mobile/eas.json`).
+1. **Ampliación Continua de `docs/RECURSOS_Y_AUDITORIA_SEGURIDAD.md` y Simulación Autorizada de Usuarios**:
+   - Incorporar capturas o enlaces externos de nuevos Reels que comparta el fundador (incluyendo el nombre de la herramienta del Reel `DflC1XhPNhx` para simular usuarios en entorno autorizado).
+2. **Activación de Infraestructura Definitiva, RLS y Llaves de Producción**:
+   - Activar *Enable RLS* en las tablas del panel de Supabase (o migrar todo unificado a **Hostinger VPS KVM 2** con `docker-compose.prod.yml`), rotar clave de PostgreSQL, definir `JWT_SECRET` de 64 hex, `CORS_STRICT=true` y `PAYMENTS_STRICT_LIVE=true`.
+   - Cargar `VITE_GOOGLE_MAPS_API_KEY`, `MP_ACCESS_TOKEN` / `FLOW_API_KEY` + `FLOW_SECRET_KEY` y `RESEND_API_KEY`.
+3. **Publicación en Google Play y Apple App Store**:
+   - Generar `.aab` para Google Play (vía **PWABuilder** sobre la PWA actual o **Expo EAS**) e `.ipa` para Apple App Store (**Expo EAS**), y cargar `VITE_GOOGLE_PLAY_URL` y `VITE_APPLE_APP_STORE_URL`.
+

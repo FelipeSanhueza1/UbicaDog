@@ -1,11 +1,47 @@
-/* UbicaDog Service Worker — Web Push Notifications & Background Alerts */
+/* UbicaDog Service Worker — Web Push Notifications & Versioned Cache Hygiene */
 
-self.addEventListener('install', (event) => {
+const SW_CACHE_VERSION = 'ubicadog-static-v2';
+
+/**
+ * Prevents open-redirect abuse from notification payloads by allowing ONLY
+ * same-origin relative paths (e.g. "/p/123" or "/sightings").
+ */
+function sanitizeNotificationTargetPath(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+    return '/';
+  }
+  const trimmed = rawUrl.trim();
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed, self.location.origin);
+    if (parsed.origin === self.location.origin) {
+      return `${parsed.pathname}${parsed.search}${parsed.hash}` || '/';
+    }
+  } catch {
+    // Ignore malformed URLs
+  }
+  return '/';
+}
+
+self.addEventListener('install', () => {
   self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key !== SW_CACHE_VERSION)
+            .map((staleKey) => caches.delete(staleKey))
+        )
+      )
+      .then(() => self.clients.claim())
+  );
 });
 
 self.addEventListener('push', (event) => {
@@ -21,21 +57,23 @@ self.addEventListener('push', (event) => {
     if (event.data) {
       payload = { ...payload, ...event.data.json() };
     }
-  } catch (err) {
+  } catch {
     if (event.data) {
       payload.body = event.data.text();
     }
   }
 
+  const safePath = sanitizeNotificationTargetPath(payload.url);
+
   const options = {
     body: payload.body,
-    icon: '/icon.svg',
-    badge: '/icon.svg',
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
     tag: payload.tag || 'ubicadog-alert',
     vibrate: payload.urgent ? [300, 100, 300, 100, 300] : [200, 100, 200],
     requireInteraction: Boolean(payload.urgent),
     data: {
-      url: payload.url || '/',
+      url: safePath,
     },
   };
 
@@ -44,7 +82,7 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = event.notification.data?.url || '/';
+  const targetUrl = sanitizeNotificationTargetPath(event.notification.data?.url);
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {

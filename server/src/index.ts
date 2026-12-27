@@ -138,12 +138,26 @@ if (resolvedClientDist) {
       immutable: true,
     })
   );
-  app.use(express.static(resolvedClientDist, { maxAge: '1h' }));
+  app.use(
+    express.static(resolvedClientDist, {
+      maxAge: '1h',
+      setHeaders: (res, filePath) => {
+        if (
+          filePath.endsWith('sw.js') ||
+          filePath.endsWith('manifest.json') ||
+          filePath.endsWith('index.html')
+        ) {
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        }
+      },
+    })
+  );
 
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.startsWith('/socket.io')) {
       return next();
     }
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     return res.sendFile(path.join(resolvedClientDist, 'index.html'));
   });
 }

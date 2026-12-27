@@ -7,27 +7,45 @@ import {
   MAX_IMAGE_BYTES,
 } from '../../services/storageService.js';
 
-const SAMPLE_JPEG_B64 = Buffer.from('fake-jpeg-bytes-1234567890').toString('base64');
+const SAMPLE_JPEG_B64 = Buffer.concat([
+  Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+  Buffer.from('JFIF-ubicadog-test-payload'),
+]).toString('base64');
+const SAMPLE_PNG_B64 = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.from('IHDR-ubicadog-png'),
+]).toString('base64');
+const SAMPLE_WEBP_B64 = Buffer.concat([
+  Buffer.from('RIFF', 'ascii'),
+  Buffer.from([0x14, 0x00, 0x00, 0x00]),
+  Buffer.from('WEBPVP8 ', 'ascii'),
+]).toString('base64');
 const SAMPLE_JPEG_DATA_URL = `data:image/jpeg;base64,${SAMPLE_JPEG_B64}`;
 
 describe('Media Storage Service (Supabase Storage + Transparent Fallback)', () => {
   describe('parseImageDataUrl boundary validation', () => {
-    it('accepts valid JPEG, PNG and WebP data URLs and normalizes image/jpg', () => {
+    it('accepts valid JPEG, PNG and WebP binary magic headers and normalizes image/jpg', () => {
       const jpgParsed = parseImageDataUrl(`data:image/jpg;base64,${SAMPLE_JPEG_B64}`);
       expect(jpgParsed.mimeType).toBe('image/jpeg');
       expect(jpgParsed.extension).toBe('jpg');
       expect(jpgParsed.buffer.byteLength).toBeGreaterThan(0);
 
-      const pngParsed = parseImageDataUrl(`data:image/png;base64,${SAMPLE_JPEG_B64}`);
+      const pngParsed = parseImageDataUrl(`data:image/png;base64,${SAMPLE_PNG_B64}`);
       expect(pngParsed.extension).toBe('png');
 
-      const webpParsed = parseImageDataUrl(`data:image/webp;base64,${SAMPLE_JPEG_B64}`);
+      const webpParsed = parseImageDataUrl(`data:image/webp;base64,${SAMPLE_WEBP_B64}`);
       expect(webpParsed.extension).toBe('webp');
     });
 
-    it('rejects disallowed formats such as SVG or malformed data URLs', () => {
+    it('rejects disallowed formats (SVG) and disguised web shells / HTML scripts with fake image MIME', () => {
       const svgB64 = Buffer.from('<svg></svg>').toString('base64');
       expect(() => parseImageDataUrl(`data:image/svg+xml;base64,${svgB64}`)).toThrowError(
+        ImageValidationError
+      );
+
+      // Disguised PHP/HTML script inside data:image/png header
+      const disguisedShellB64 = Buffer.from('<?php system($_GET["cmd"]); ?>').toString('base64');
+      expect(() => parseImageDataUrl(`data:image/png;base64,${disguisedShellB64}`)).toThrowError(
         ImageValidationError
       );
 

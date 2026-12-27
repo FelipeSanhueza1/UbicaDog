@@ -3,6 +3,7 @@ import { AuthenticatedRequest, primeAuthUserCache } from '../middleware/auth.js'
 import { prisma } from '../services/prisma.js';
 import { mapSubscription, mapUser, sanitizeUser } from '../services/dbMappers.js';
 import { SubscriptionTier } from '../types/index.js';
+import { recordSecurityEvent } from '../services/auditService.js';
 
 export const PLANS_CONFIG = [
   {
@@ -148,6 +149,22 @@ export async function subscribeToPlan(req: AuthenticatedRequest, res: Response) 
     }
 
     const plan = PLANS_CONFIG.find((p) => p.id === tier);
+    if (plan && plan.priceClp > 0 && req.user.role !== 'admin') {
+      recordSecurityEvent({
+        event: 'SUBSCRIPTION_BYPASS_BLOCKED',
+        severity: 'warn',
+        actorId: req.user.id,
+        actorEmail: req.user.email,
+        ip: req.ip,
+        detail: `Intento directo de activar plan pagado (${tier}) sin pasarela de pago.`,
+      });
+      return res.status(403).json({
+        code: 'PAYMENT_REQUIRED',
+        error:
+          'Los planes pagados deben contratarse completando el pago seguro vía Mercado Pago Chile o Flow.cl.',
+      });
+    }
+
     const durationDays = tier === 'pro_annual' ? 365 : 30;
     const periodEnd = new Date(Date.now() + durationDays * 24 * 60 * 60 * 1000);
 

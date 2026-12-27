@@ -19,6 +19,10 @@ import {
   AccordionSummary,
   AccordionDetails,
   Tooltip,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
 } from '@mui/material';
 import {
   Person as PersonIcon,
@@ -34,6 +38,7 @@ import {
   Pets as PetsIcon,
   Star as StarIcon,
   NotificationsActive as PushIcon,
+  DeleteForever as DeleteForeverIcon,
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -52,7 +57,7 @@ import {
 } from '../services/notificationService';
 
 export const ProfilePage: React.FC = () => {
-  const { user, updateProfile } = useAuth();
+  const { user, updateProfile, deleteAccount } = useAuth();
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -83,6 +88,11 @@ export const ProfilePage: React.FC = () => {
   const [pushPermission, setPushPermission] = useState<NotificationPermission>(getNotificationPermission());
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirmWord, setDeleteConfirmWord] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const handleEnableBackgroundPush = async () => {
     setPushLoading(true);
@@ -619,6 +629,138 @@ export const ProfilePage: React.FC = () => {
           </Grid>
         </Grid>
       </form>
+
+      {/* Privacy & Permanent Account Deletion Card (Apple App Store 5.1.1(v), Google Play & Ley 21.719) */}
+      {!isSuperAdmin && (
+        <Paper
+          variant="outlined"
+          sx={{
+            mt: 4,
+            p: { xs: 2, md: 3 },
+            borderRadius: 3,
+            borderColor: 'error.light',
+          }}
+        >
+          <Box
+            display="flex"
+            alignItems="center"
+            justifyContent="space-between"
+            flexWrap="wrap"
+            gap={2}
+          >
+            <Box sx={{ flex: 1, minWidth: 220 }}>
+              <Typography variant="subtitle1" fontWeight="800" color="error.main">
+                Privacidad y Eliminación de Cuenta
+              </Typography>
+              <Typography variant="caption" color="text.secondary" display="block">
+                Puedes eliminar permanentemente tu cuenta, tus fichas de mascotas, suscripciones y tokens de notificación asociados cuando lo desees.
+              </Typography>
+            </Box>
+            <Button
+              variant="outlined"
+              color="error"
+              startIcon={<DeleteForeverIcon />}
+              onClick={() => {
+                setDeleteError(null);
+                setDeleteDialogOpen(true);
+              }}
+              sx={{ minHeight: 44, fontWeight: 700 }}
+            >
+              Eliminar mi Cuenta
+            </Button>
+          </Box>
+        </Paper>
+      )}
+
+      <Dialog
+        open={deleteDialogOpen}
+        onClose={() => {
+          if (!deletingAccount) setDeleteDialogOpen(false);
+        }}
+        maxWidth="xs"
+        fullWidth
+        PaperProps={{ sx: { borderRadius: 3 } }}
+      >
+        <DialogTitle sx={{ fontWeight: 800, color: 'error.main' }}>
+          ¿Eliminar tu cuenta definitivamente?
+        </DialogTitle>
+        <DialogContent dividers>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            Esta acción es irreversible. Se borrarán tu perfil, mascotas registradas, placas QR asociadas y alertas Push de este dispositivo.
+          </Typography>
+
+          {deleteError && (
+            <Alert severity="error" sx={{ mb: 2, borderRadius: 2 }}>
+              {deleteError}
+            </Alert>
+          )}
+
+          <TextField
+            fullWidth
+            type="password"
+            label="Tu contraseña actual (si usas clave)"
+            value={deletePassword}
+            onChange={(e) => setDeletePassword(e.target.value)}
+            disabled={deletingAccount}
+            sx={{ mb: 2 }}
+          />
+
+          <TextField
+            fullWidth
+            label='O escribe "ELIMINAR" para confirmar'
+            placeholder="ELIMINAR"
+            value={deleteConfirmWord}
+            onChange={(e) => setDeleteConfirmWord(e.target.value)}
+            disabled={deletingAccount}
+          />
+        </DialogContent>
+        <DialogActions sx={{ px: 2.5, py: 1.5 }}>
+          <Button
+            onClick={() => setDeleteDialogOpen(false)}
+            disabled={deletingAccount}
+            color="inherit"
+            sx={{ minHeight: 44, fontWeight: 600 }}
+          >
+            Cancelar
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            disabled={deletingAccount}
+            startIcon={
+              deletingAccount ? (
+                <CircularProgress size={18} color="inherit" />
+              ) : (
+                <DeleteForeverIcon />
+              )
+            }
+            onClick={async () => {
+              setDeletingAccount(true);
+              setDeleteError(null);
+              try {
+                await deleteAccount({
+                  ...(deletePassword ? { currentPassword: deletePassword } : {}),
+                  ...(deleteConfirmWord ? { confirmText: deleteConfirmWord } : {}),
+                });
+                setDeleteDialogOpen(false);
+                navigate('/');
+              } catch (err: unknown) {
+                setDeleteError(
+                  getApiErrorMessage(
+                    err,
+                    'No se pudo eliminar la cuenta. Verifica tu contraseña o confirmación.'
+                  )
+                );
+              } finally {
+                setDeletingAccount(false);
+              }
+            }}
+            sx={{ minHeight: 44, fontWeight: 700 }}
+          >
+            {deletingAccount ? 'Eliminando...' : 'Sí, Eliminar Cuenta'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Container>
   );
 };

@@ -39,6 +39,16 @@ import {
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useAppTheme } from '../theme/ThemeContext';
+import {
+  detectInstallEnvironment,
+  getConfiguredStoreUrls,
+  getInstallButtonSubtitle,
+  resolvePrimaryInstallAction,
+} from '../utils/appInstall';
+
+const LazyInstallAppDialog = React.lazy(() =>
+  import('./Common/InstallAppDialog').then((m) => ({ default: m.InstallAppDialog }))
+);
 
 interface NavbarProps {
   onOpenQuickReport: () => void;
@@ -54,6 +64,10 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenQuickReport, activeLostCou
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
+  const [installDialogOpen, setInstallDialogOpen] = useState(false);
+
+  const installEnvironment = detectInstallEnvironment();
+  const configuredStores = getConfiguredStoreUrls();
 
   useEffect(() => {
     const handler = (e: any) => {
@@ -64,18 +78,35 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenQuickReport, activeLostCou
     return () => window.removeEventListener('beforeinstallprompt', handler);
   }, []);
 
-  const handleInstallPWA = async () => {
-    if (deferredPrompt) {
-      deferredPrompt.prompt();
-      const choiceResult = await deferredPrompt.userChoice;
-      if (choiceResult.outcome === 'accepted') {
-        setDeferredPrompt(null);
-      }
-    } else {
-      alert(
-        'Para instalar UbicaDog en tu celular:\n• En Safari (iPhone): Presiona el botón "Compartir" (ícono con flecha hacia arriba) y selecciona "Agregar a pantalla de inicio".\n• En Chrome (Android): Toca el menú de 3 puntos y presiona "Instalar aplicación".'
-      );
+  const triggerDeferredPrompt = async () => {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    const choiceResult = await deferredPrompt.userChoice;
+    if (choiceResult?.outcome === 'accepted') {
+      setDeferredPrompt(null);
     }
+  };
+
+  const handleInstallPWA = async () => {
+    const action = resolvePrimaryInstallAction({
+      environment: installEnvironment,
+      stores: configuredStores,
+      hasDeferredPwaPrompt: Boolean(deferredPrompt),
+    });
+
+    if (action.type === 'redirect_store') {
+      setDrawerOpen(false);
+      window.location.assign(action.url);
+      return;
+    }
+
+    if (action.type === 'trigger_native_pwa_prompt') {
+      await triggerDeferredPrompt();
+      return;
+    }
+
+    setDrawerOpen(false);
+    setInstallDialogOpen(true);
   };
 
   const handleMenu = (event: React.MouseEvent<HTMLElement>) => {
@@ -554,6 +585,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenQuickReport, activeLostCou
             <ListItemButton
               onClick={handleInstallPWA}
               sx={{
+                minHeight: 48,
                 borderRadius: 2,
                 bgcolor: 'action.hover',
                 border: '1px solid',
@@ -565,15 +597,19 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenQuickReport, activeLostCou
               </ListItemIcon>
               <ListItemText
                 primary="Instalar App en el Celular"
-                secondary="Abrir directo sin navegador"
+                secondary={getInstallButtonSubtitle({
+                  environment: installEnvironment,
+                  stores: configuredStores,
+                  hasDeferredPwaPrompt: Boolean(deferredPrompt),
+                })}
                 primaryTypographyProps={{ fontWeight: 700, fontSize: '0.85rem' }}
-                secondaryTypographyProps={{ fontSize: '0.7rem' }}
+                secondaryTypographyProps={{ fontSize: '0.72rem' }}
               />
             </ListItemButton>
           </ListItem>
 
           <ListItem disablePadding>
-            <ListItemButton onClick={toggleTheme} sx={{ borderRadius: 2 }}>
+            <ListItemButton onClick={toggleTheme} sx={{ borderRadius: 2, minHeight: 44 }}>
               <ListItemIcon sx={{ minWidth: 40 }}>
                 {mode === 'dark' ? <LightIcon sx={{ color: '#FBBF24' }} /> : <DarkIcon />}
               </ListItemIcon>
@@ -588,7 +624,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenQuickReport, activeLostCou
                   logout();
                   handleNav('/');
                 }}
-                sx={{ borderRadius: 2, color: 'error.main' }}
+                sx={{ borderRadius: 2, color: 'error.main', minHeight: 44 }}
               >
                 <ListItemIcon sx={{ minWidth: 40, color: 'error.main' }}>
                   <LogoutIcon />
@@ -599,6 +635,19 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenQuickReport, activeLostCou
           )}
         </Box>
       </Drawer>
+
+      {installDialogOpen && (
+        <React.Suspense fallback={null}>
+          <LazyInstallAppDialog
+            open={installDialogOpen}
+            onClose={() => setInstallDialogOpen(false)}
+            environment={installEnvironment}
+            stores={configuredStores}
+            canPromptNativePwa={Boolean(deferredPrompt)}
+            onTriggerNativePwa={triggerDeferredPrompt}
+          />
+        </React.Suspense>
+      )}
     </AppBar>
   );
 };

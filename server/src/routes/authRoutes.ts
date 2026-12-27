@@ -6,6 +6,7 @@ import {
   googleLogin,
   getProfile,
   updateProfile,
+  deleteAccount,
 } from '../controllers/authController.js';
 import { requireAuth } from '../middleware/auth.js';
 import { verifyRecaptcha } from '../middleware/recaptcha.js';
@@ -19,5 +20,6 @@ router.post('/employee-login', authAttemptRateLimiter, employeeLogin);
 router.post('/google', authAttemptRateLimiter, googleLogin);
 router.get('/me', requireAuth, getProfile);
 router.put('/profile', requireAuth, updateProfile);
+router.delete('/account', requireAuth, deleteAccount);
 
 export default router;

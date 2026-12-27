@@ -1,18 +1,48 @@
 {
+  "id": "/",
   "name": "UbicaDog - Red Georreferenciada de Rescate Animal",
   "short_name": "UbicaDog",
   "description": "Red comunitaria en tiempo real para encontrar mascotas perdidas, reportar avistamientos callejeros y proteger a tu mascota con Placa QR y Radio Hogar Verde.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#2563EB",
   "orientation": "portrait-primary",
+  "categories": ["utilities", "lifestyle", "navigation"],
+  "lang": "es-CL",
   "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
     {
       "src": "/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
+    }
+  ],
+  "prefer_related_applications": false,
+  "related_applications": [
+    {
+      "platform": "play",
+      "url": "https://play.google.com/store/apps/details?id=cl.ubicadog.app",
+      "id": "cl.ubicadog.app"
     }
   ]
 }

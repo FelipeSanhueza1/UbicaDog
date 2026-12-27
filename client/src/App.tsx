@@ -98,12 +98,20 @@ function AppContent() {
       }
     };
 
+    const handleResumeSync = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchAlertCounts();
+      }
+    };
+
     socket.on('sighting:new', handleSightingNew);
     socket.on('radar:wave', handleRadarWave);
+    document.addEventListener('visibilitychange', handleResumeSync);
 
     return () => {
       socket.off('sighting:new', handleSightingNew);
       socket.off('radar:wave', handleRadarWave);
+      document.removeEventListener('visibilitychange', handleResumeSync);
     };
   }, [fetchAlertCounts]);
 
