@@ -17,6 +17,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-ubicadog}
     volumes:
       - ubicadog_pgdata_prod:/var/lib/postgresql/data
+      - ./backups:/backups
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ubicadog_prod} -d ${POSTGRES_DB:-ubicadog}"]
       interval: 10s
@@ -61,5 +62,25 @@ services:
       SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
       SUPABASE_STORAGE_BUCKET: ${SUPABASE_STORAGE_BUCKET:-ubicadog-media}
 
+  # Optional built-in HTTPS Reverse Proxy (Let's Encrypt) — run with: --profile https
+  caddy:
+    image: caddy:2-alpine
+    container_name: ubicadog_caddy_prod
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-ubicadog.cl}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
 volumes:
   ubicadog_pgdata_prod:
+  caddy_data:
+  caddy_config:

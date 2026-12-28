@@ -261,7 +261,7 @@ export function getUserCoordinates(options: GetCoordinatesOptions = {}): Promise
 // GOOGLE MAPS PLATFORM DYNAMIC LOADER (WITH AUTOMATIC BILLING SESSION TOKENS)
 // ============================================================================
 
-function getConfiguredGoogleMapsApiKey(): string | null {
+export function getConfiguredGoogleMapsApiKey(): string | null {
   const raw = (import.meta as any).env?.VITE_GOOGLE_MAPS_API_KEY;
   if (!raw || typeof raw !== 'string') return null;
   const trimmed = raw.trim();
@@ -284,14 +284,14 @@ export function isGoogleMapsConfigured(): boolean {
 let googleSdkPromise: Promise<any | null> | null = null;
 let activeSessionToken: any = null;
 
-function loadGoogleMapsSdk(): Promise<any | null> {
+export function loadGoogleMapsSdk(): Promise<any | null> {
   const apiKey = getConfiguredGoogleMapsApiKey();
   if (!apiKey || typeof window === 'undefined' || typeof document === 'undefined') {
     return Promise.resolve(null);
   }
 
   const win = window as any;
-  if (win.google?.maps?.places && win.google?.maps?.Geocoder) {
+  if (win.google?.maps?.Map && win.google?.maps?.places && win.google?.maps?.Geocoder) {
     return Promise.resolve(win.google.maps);
   }
 

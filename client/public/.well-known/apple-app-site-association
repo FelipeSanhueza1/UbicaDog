@@ -1,0 +1,11 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appID": "REEMPLAZAR_TEAM_ID.cl.ubicadog.app",
+        "paths": ["/p/*", "/sightings", "/my-pets", "/"]
+      }
+    ]
+  }
+}

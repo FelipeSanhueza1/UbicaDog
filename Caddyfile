@@ -1,0 +1,18 @@
+# UbicaDog — Proxy Inverso HTTPS Automático (Let's Encrypt) para Hostinger VPS / AWS
+# Define DOMAIN=ubicadog.cl en tu .env.production
+
+{$DOMAIN:ubicadog.cl} {
+    encode gzip zstd
+
+    # Caddy enruta automáticamente HTTP, HTTPS y WebSockets (Socket.IO)
+    reverse_proxy app:5001
+
+    header {
+        -Server
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    }
+}
+
+www.{$DOMAIN:ubicadog.cl} {
+    redir https://{$DOMAIN:ubicadog.cl}{uri} permanent
+}

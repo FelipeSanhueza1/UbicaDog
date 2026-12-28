@@ -16,7 +16,7 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.ubicadog.app",
+      "bundleIdentifier": "cl.ubicadog.app",
       "buildNumber": "1",
       "config": {
         "usesNonExemptEncryption": false
@@ -29,7 +29,7 @@
       }
     },
     "android": {
-      "package": "com.ubicadog.app",
+      "package": "cl.ubicadog.app",
       "versionCode": 1,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",

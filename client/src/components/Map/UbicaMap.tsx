@@ -27,8 +27,9 @@ import {
   Phone as PhoneIcon,
 } from '@mui/icons-material';
 import { Sighting, LostRadarPet, Pet } from '../../types';
-import { getUserCoordinates } from '../../services/geoService';
+import { getUserCoordinates, isGoogleMapsConfigured } from '../../services/geoService';
 import { sendUserLocation } from '../../services/socket';
+import { GoogleUbicaMap } from './GoogleUbicaMap';
 
 export interface HomeLocationData {
   lat: number;
@@ -273,6 +274,16 @@ function LocateControl({
   );
 }
 
+export function resolveMapEngine(params: {
+  googleApiKeyConfigured: boolean;
+  googleAuthFailed: boolean;
+}): 'google' | 'leaflet' {
+  if (params.googleApiKeyConfigured && !params.googleAuthFailed) {
+    return 'google';
+  }
+  return 'leaflet';
+}
+
 export const UbicaMap: React.FC<UbicaMapProps> = ({
   sightings,
   lostPets,
@@ -287,6 +298,27 @@ export const UbicaMap: React.FC<UbicaMapProps> = ({
 
   const [userPos, setUserPos] = useState<{ lat: number; lng: number; accuracy?: number } | null>(null);
   const [gpsError, setGpsError] = useState<string | null>(null);
+  const [googleAuthFailed, setGoogleAuthFailed] = useState(false);
+
+  const activeEngine = resolveMapEngine({
+    googleApiKeyConfigured: isGoogleMapsConfigured(),
+    googleAuthFailed,
+  });
+
+  if (activeEngine === 'google') {
+    return (
+      <GoogleUbicaMap
+        sightings={sightings}
+        lostPets={lostPets}
+        homeRadioPets={homeRadioPets}
+        homeLocation={homeLocation}
+        onMapClick={onMapClick}
+        flyToCoords={flyToCoords}
+        onUserLocationFound={onUserLocationFound}
+        onAuthFailure={() => setGoogleAuthFailed(true)}
+      />
+    );
+  }
 
   const handleLocationFound = (lat: number, lng: number, accuracy?: number) => {
     setUserPos({ lat, lng, accuracy });

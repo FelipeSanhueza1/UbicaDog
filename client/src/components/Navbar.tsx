@@ -633,6 +633,26 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenQuickReport, activeLostCou
               </ListItemButton>
             </ListItem>
           )}
+
+          <Box display="flex" justifyContent="center" alignItems="center" gap={1.5} mt={1.5} flexWrap="wrap">
+            <Button
+              size="small"
+              color="inherit"
+              onClick={() => handleNav('/privacy')}
+              sx={{ fontSize: '0.72rem', color: 'text.secondary', minHeight: 44 }}
+            >
+              Privacidad
+            </Button>
+            <Typography variant="caption" color="text.disabled">•</Typography>
+            <Button
+              size="small"
+              color="inherit"
+              onClick={() => handleNav('/terms')}
+              sx={{ fontSize: '0.72rem', color: 'text.secondary', minHeight: 44 }}
+            >
+              Términos
+            </Button>
+          </Box>
         </Box>
       </Drawer>
 

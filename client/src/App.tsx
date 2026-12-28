@@ -16,6 +16,7 @@ import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
+import { LegalPage } from './pages/LegalPage';
 import { Sighting, LostRadarPet } from './types';
 import { api, warmUpBackend, subscribeSlowBackendStatus } from './services/api';
 import { socket } from './services/socket';
@@ -243,6 +244,8 @@ function AppContent() {
               </StaffRoute>
             }
           />
+          <Route path="/privacy" element={<LegalPage section="privacy" />} />
+          <Route path="/terms" element={<LegalPage section="terms" />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Box>

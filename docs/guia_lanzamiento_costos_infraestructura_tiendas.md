@@ -35,20 +35,22 @@ El repositorio incluye [`Dockerfile`](../Dockerfile), [`docker-compose.prod.yml`
 | **AWS Opción B: AWS Completo (EC2 + RDS + S3 + ALB)** | `EC2 t3.small` (`~$15`) + `RDS PostgreSQL db.t4g.micro` (`~$16`) + `IPv4` (`~$3.60`) + `S3/CloudFront/EBS` (`~$6-$15`) | **`$40` a `$55 USD/mes`** (`~$39.200` a `~$53.900 CLP/mes`) | • Alta disponibilidad empresarial, backups automáticos en RDS y elegible a créditos **AWS Activate**. | • Cobro variable por tráfico saliente (`$0.09 USD/GB`) y mayor complejidad de red. |
 | **Stack Actual Optimizado (Sin apagar servidor)** | **Vercel** Hobby (`$0`) + **Render Starter** 24/7 (`$7 USD`) + **Supabase** Free (`$0` hasta 500 MB BD y 1 GB Storage) | **`$7 USD/mes`** (`~$6.860 CLP/mes`) *(Al pasar a Supabase Pro + Vercel Pro sube a `$52 USD/mes`)* | • Cero administración de Linux.<br>• Sin sueño en frío al usar Render Starter (`$7`). | • Sistema dividido en 3 proveedores y salto a `$25 USD/mes` en Supabase al superar 500 MB. |
 
-### Levantar el Monorepo Unificado en Hostinger VPS o AWS Lightsail
+### Levantar el Monorepo Unificado en Hostinger VPS o AWS Lightsail (con Caddy HTTPS automático)
 ```bash
 cp .env.production.example .env.production
-# Editar .env.production con JWT_SECRET, POSTGRES_PASSWORD, llaves de pago, Google Maps y Resend
-docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+# Editar .env.production con DOMAIN, JWT_SECRET, POSTGRES_PASSWORD, llaves de pago, Google Maps y Resend
+./scripts/deploy-hostinger.sh
 ```
 
 ---
 
-## 3. Google Maps Platform + GPS Progresivo
+## 3. Google Maps Platform (Mapa Visual + Places + Geocoding) + GPS Progresivo
 
-- **GPS Progresivo (`watchPosition` sin caché)**: Implementado en [`client/src/services/geoService.ts`](../client/src/services/geoService.ts) y [`PetPublicProfilePage.tsx`](../client/src/pages/PetPublicProfilePage.tsx). Refina lecturas hasta `≤ 25 m` y evita falsas alarmas de escape perimetral por lecturas antiguas de antena. Costo: **`$0`**.
-- **Google Places Autocomplete + `SessionToken` + Geocoding**: Se activa automáticamente al definir `VITE_GOOGLE_MAPS_API_KEY`. Cuenta con **10.000 eventos gratuitos al mes por cada SKU** (`Places Details` y `Geocoding`, luego `$5.00 USD` por cada 1.000 adicionales), mientras el mapa base sigue usando Leaflet + CartoDB (`$0` ilimitado).
-- **Seguridad de la llave**: Restringir siempre por **HTTP Referrer** (`https://ubicadog.cl/*`) y fijar alerta de presupuesto de `$10 USD/mes` en Google Cloud Billing.
+- **Mapa Visual Principal (`GoogleUbicaMap.tsx` + `PROVIDER_GOOGLE` en móvil)**: Ya usa **Google Maps JavaScript API** en web (con modo claro/oscuro, botón Satélite y tarjeta flotante MUI) y **Google Maps nativo** en Android/iOS, con respaldo automático transparente a Leaflet si falta llave o falla autenticación.
+  - **Dynamic Maps**: **10.000 cargas gratis/mes**, luego **`$7.00 USD` por cada 1.000 adicionales**.
+- **GPS Progresivo (`watchPosition` sin caché)**: Implementado en [`client/src/services/geoService.ts`](../client/src/services/geoService.ts) y [`PetPublicProfilePage.tsx`](../client/src/pages/PetPublicProfilePage.tsx). Refina lecturas hasta `≤ 25 m` y evita falsas alarmas de escape perimetral. Costo: **`$0`**.
+- **Google Places Autocomplete + `SessionToken` + Geocoding**: Se activa automáticamente con `VITE_GOOGLE_MAPS_API_KEY`. Cuenta con **10.000 eventos gratuitos al mes por cada SKU** (`Places Details Essentials` y `Geocoding`, luego **`$5.00 USD`** por cada 1.000 adicionales).
+- **Seguridad de las llaves**: Restringir la llave Web por **HTTP Referrer** (`https://ubicadog.cl/*`), las llaves móviles por *Package Name + SHA-1* (Android) y *Bundle ID* `cl.ubicadog.app` (iOS), y fijar alerta de presupuesto de `$10 USD/mes` en Google Cloud Billing.
 
 ---
 

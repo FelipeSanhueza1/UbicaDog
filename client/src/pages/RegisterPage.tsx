@@ -146,6 +146,15 @@ export const RegisterPage: React.FC = () => {
               Inicia sesión
             </Link>
           </Typography>
+          <Box display="flex" justifyContent="center" alignItems="center" gap={1.5} mt={1.5}>
+            <Link component="button" variant="caption" color="text.secondary" onClick={() => navigate('/privacy')}>
+              Privacidad
+            </Link>
+            <Typography variant="caption" color="text.disabled">•</Typography>
+            <Link component="button" variant="caption" color="text.secondary" onClick={() => navigate('/terms')}>
+              Términos
+            </Link>
+          </Box>
         </Box>
       </Paper>
     </Container>

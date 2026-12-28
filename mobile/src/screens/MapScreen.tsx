@@ -1,24 +1,33 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   StyleSheet,
   View,
   Text,
   TouchableOpacity,
   Image,
-  Dimensions,
   ActivityIndicator,
 } from 'react-native';
-import MapView, { Marker, Circle, Callout } from 'react-native-maps';
-import { api } from '../services/api';
+import MapView, { Marker, Circle, PROVIDER_GOOGLE } from 'react-native-maps';
+import * as Location from 'expo-location';
+import { io } from 'socket.io-client';
+import { api, SOCKET_BASE_URL } from '../services/api';
 
-const { width, height } = Dimensions.get('window');
+const DEFAULT_REGION = {
+  latitude: -33.4489,
+  longitude: -70.6693,
+  latitudeDelta: 0.08,
+  longitudeDelta: 0.08,
+};
 
 export const MapScreen = ({ navigation }: any) => {
+  const mapRef = useRef<MapView | null>(null);
   const [sightings, setSightings] = useState<any[]>([]);
   const [lostPets, setLostPets] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [mapType, setMapType] = useState<'standard' | 'hybrid'>('standard');
+  const [locating, setLocating] = useState(false);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
       const [sightingsRes, radarRes] = await Promise.all([
         api.get('/sightings'),
@@ -31,36 +40,91 @@ export const MapScreen = ({ navigation }: any) => {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  const centerOnUserGps = useCallback(async () => {
+    setLocating(true);
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') return;
+      const pos = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.High,
+      });
+      mapRef.current?.animateToRegion(
+        {
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          latitudeDelta: 0.02,
+          longitudeDelta: 0.02,
+        },
+        700
+      );
+    } catch (err) {
+      console.log('GPS error on MapScreen:', err);
+    } finally {
+      setLocating(false);
+    }
+  }, []);
 
   useEffect(() => {
-    fetchData();
-  }, []);
+    void fetchData();
+    void centerOnUserGps();
+
+    const socket = io(SOCKET_BASE_URL, {
+      transports: ['websocket', 'polling'],
+      autoConnect: true,
+    });
+
+    const handleSightingNew = (incoming: any) => {
+      if (!incoming?.id) return;
+      setSightings((prev) => [incoming, ...prev.filter((s) => s.id !== incoming.id)]);
+    };
+
+    const handleRadarWave = (payload: any) => {
+      if ((payload?.type === 'sighting' || payload?.type === 'perimeter_escape') && payload.data) {
+        setSightings((prev) => [
+          payload.data,
+          ...prev.filter((s) => s.id !== payload.data.id),
+        ]);
+      }
+      if (payload?.type === 'lost_pet' || payload?.type === 'perimeter_escape') {
+        void fetchData();
+      }
+    };
+
+    socket.on('sighting:new', handleSightingNew);
+    socket.on('radar:wave', handleRadarWave);
+
+    return () => {
+      socket.off('sighting:new', handleSightingNew);
+      socket.off('radar:wave', handleRadarWave);
+      socket.disconnect();
+    };
+  }, [fetchData, centerOnUserGps]);
 
   return (
     <View style={styles.container}>
       <MapView
+        ref={mapRef}
+        provider={PROVIDER_GOOGLE}
+        mapType={mapType}
         style={styles.map}
-        initialRegion={{
-          latitude: -33.4489,
-          longitude: -70.6693,
-          latitudeDelta: 0.08,
-          longitudeDelta: 0.08,
-        }}
+        showsUserLocation
+        showsMyLocationButton={false}
+        initialRegion={DEFAULT_REGION}
       >
         {/* LOST PETS WITH EXPANDING RADAR CIRCLES */}
         {lostPets.map((pet) => (
           <React.Fragment key={pet.petId}>
-            {/* The expanding estimated wander radius circle */}
             <Circle
               center={{ latitude: pet.centerLatitude, longitude: pet.centerLongitude }}
               radius={pet.radiusMeters}
-              fillColor="rgba(249, 115, 22, 0.2)"
-              strokeColor="#EF4444"
-              strokeWidth={2}
+              fillColor={
+                pet.isRedAlertActive ? 'rgba(220, 38, 38, 0.25)' : 'rgba(249, 115, 22, 0.2)'
+              }
+              strokeColor={pet.isRedAlertActive ? '#DC2626' : '#EF4444'}
+              strokeWidth={pet.isRedAlertActive ? 3 : 2}
             />
-
-            {/* Inner high-density core */}
             <Circle
               center={{ latitude: pet.centerLatitude, longitude: pet.centerLongitude }}
               radius={Math.round(pet.radiusMeters * 0.4)}
@@ -68,7 +132,6 @@ export const MapScreen = ({ navigation }: any) => {
               strokeColor="#EA580C"
               strokeWidth={1}
             />
-
             <Marker
               coordinate={{ latitude: pet.centerLatitude, longitude: pet.centerLongitude }}
               title={`¡${pet.petName} PERDIDO!`}
@@ -87,7 +150,7 @@ export const MapScreen = ({ navigation }: any) => {
             key={s.id}
             coordinate={{ latitude: s.latitude, longitude: s.longitude }}
             title={s.breed || 'Mascota avistada'}
-            description={`${s.collarStatus === 'with_collar' ? '🔔 Con Collar' : 'Sin collar'} • ${s.address}`}
+            description={`${s.collarStatus === 'with_collar' ? '🔔 Con Collar' : 'Sin collar'} • ${s.address || ''}`}
           >
             <View
               style={[
@@ -95,11 +158,51 @@ export const MapScreen = ({ navigation }: any) => {
                 { backgroundColor: s.collarStatus === 'with_collar' ? '#EF4444' : '#2563EB' },
               ]}
             >
-              <Text style={{ fontSize: 16 }}>{s.species === 'dog' ? '🐶' : '🐱'}</Text>
+              <Text style={{ fontSize: 16 }}>
+                {s.species === 'dog' ? '🐶' : s.species === 'cat' ? '🐱' : '🐾'}
+              </Text>
             </View>
           </Marker>
         ))}
       </MapView>
+
+      {loading && (
+        <View style={styles.loadingPill}>
+          <ActivityIndicator size="small" color="#2563EB" />
+          <Text style={styles.loadingText}>Cargando radar...</Text>
+        </View>
+      )}
+
+      {/* Map Controls: Map/Satellite toggle + Refresh + GPS */}
+      <View style={styles.topRightControls}>
+        <TouchableOpacity
+          style={styles.controlBtn}
+          onPress={() => setMapType((prev) => (prev === 'standard' ? 'hybrid' : 'standard'))}
+          accessibilityLabel="Cambiar tipo de mapa"
+        >
+          <Text style={styles.controlBtnText}>{mapType === 'standard' ? '🛰️ Satélite' : '🗺️ Mapa'}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.controlBtn}
+          onPress={() => void fetchData()}
+          accessibilityLabel="Actualizar radar"
+        >
+          <Text style={styles.controlBtnText}>🔄</Text>
+        </TouchableOpacity>
+      </View>
+
+      <TouchableOpacity
+        style={styles.gpsBtn}
+        onPress={() => void centerOnUserGps()}
+        disabled={locating}
+        accessibilityLabel="Centrar en mi ubicación GPS"
+      >
+        {locating ? (
+          <ActivityIndicator size="small" color="#FFFFFF" />
+        ) : (
+          <Text style={{ fontSize: 20 }}>🎯</Text>
+        )}
+      </TouchableOpacity>
 
       {/* Floating Street Sighting Button */}
       <TouchableOpacity
@@ -107,7 +210,7 @@ export const MapScreen = ({ navigation }: any) => {
         onPress={() => navigation.navigate('QuickReport')}
         activeOpacity={0.85}
       >
-        <Text style={styles.floatingButtonText}>🚨 Reportar Mascota Callejera</Text>
+        <Text style={styles.floatingButtonText}>🚨 Reportar Callejero</Text>
       </TouchableOpacity>
     </View>
   );
@@ -118,8 +221,71 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   map: {
-    width,
-    height,
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  loadingPill: {
+    position: 'absolute',
+    top: 14,
+    left: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+    elevation: 4,
+  },
+  loadingText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  topRightControls: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  controlBtn: {
+    minHeight: 44,
+    minWidth: 44,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+  },
+  controlBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  gpsBtn: {
+    position: 'absolute',
+    right: 16,
+    bottom: 92,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#2563EB',
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 6,
+    shadowColor: '#2563EB',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.4,
+    shadowRadius: 6,
   },
   lostMarkerOuter: {
     width: 50,
@@ -153,13 +319,15 @@ const styles = StyleSheet.create({
   },
   floatingButton: {
     position: 'absolute',
-    bottom: 30,
+    bottom: 24,
     alignSelf: 'center',
+    minHeight: 48,
     backgroundColor: '#F97316',
-    paddingVertical: 14,
+    paddingVertical: 12,
     paddingHorizontal: 24,
     borderRadius: 30,
     elevation: 8,
+    justifyContent: 'center',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
@@ -168,6 +336,6 @@ const styles = StyleSheet.create({
   floatingButtonText: {
     color: '#FFFFFF',
     fontWeight: '800',
-    fontSize: 16,
+    fontSize: 15,
   },
 });

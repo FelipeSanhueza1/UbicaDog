@@ -1,6 +1,8 @@
-/* UbicaDog Service Worker — Web Push Notifications & Versioned Cache Hygiene */
+/* UbicaDog Service Worker — Web Push Notifications, Offline Fallback & Versioned Cache Hygiene */
 
-const SW_CACHE_VERSION = 'ubicadog-static-v2';
+const SW_CACHE_VERSION = 'ubicadog-static-v3';
+const OFFLINE_URL = '/offline.html';
+const PRECACHE_ASSETS = [OFFLINE_URL, '/icon-192.png'];
 
 /**
  * Prevents open-redirect abuse from notification payloads by allowing ONLY
@@ -25,8 +27,14 @@ function sanitizeNotificationTargetPath(rawUrl) {
   return '/';
 }
 
-self.addEventListener('install', () => {
-  self.skipWaiting();
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches
+      .open(SW_CACHE_VERSION)
+      .then((cache) => cache.addAll(PRECACHE_ASSETS))
+      .catch(() => undefined)
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (event) => {
@@ -42,6 +50,28 @@ self.addEventListener('activate', (event) => {
       )
       .then(() => self.clients.claim())
   );
+});
+
+/**
+ * Network-first strategy ONLY for navigation requests (HTML pages).
+ * NEVER caches /api/*, /socket.io/*, or authenticated user data.
+ */
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api') || url.pathname.startsWith('/socket.io')) return;
+
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request).catch(async () => {
+        const cachedOffline = await caches.match(OFFLINE_URL);
+        return cachedOffline || Response.error();
+      })
+    );
+  }
 });
 
 self.addEventListener('push', (event) => {
